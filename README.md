@@ -38,7 +38,8 @@ Zadig and opens it: plug in the dongle, choose *Options > List All Devices*, pic
 
 ## Using it
 
-- **On the computer:** open <http://localhost:8092> in a browser.
+- **On the computer:** open the **Bunker Radio** app (Mac: Applications or Launchpad), or
+  <http://localhost:8092> in a browser.
 - **On the phone:** install the Bunker Radio app, be on the same Wi-Fi, and it finds the computer by
   itself (or type the computer's address).
 - **First start:** it finds your location from your internet address; change it in

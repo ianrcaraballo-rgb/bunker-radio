@@ -10,6 +10,7 @@
 #     RTL-SDR driver; on an older or Intel Mac the driver comes from Homebrew (brew install librtlsdr) and
 #     DMR is not available
 #   - starts it now and at every login (a launchd agent), and announces it to the phone apps (Bonjour)
+#   - adds a Bunker Radio app to ~/Applications (Launchpad, Spotlight) that opens the console
 # Then open http://localhost:8092 in a browser, or the Bunker Radio app on the phone.
 # (Testing: BUNKER_SRC=<folder from deploy/make-release.sh> bash install-mac.sh installs from that folder.)
 set -euo pipefail
@@ -131,13 +132,57 @@ pkill -f "$DEST/monitor.py" 2> /dev/null || true
 sleep 1
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
+say "Bunker Radio app (Applications, Launchpad, Spotlight)"
+APP="$HOME/Applications/Bunker Radio.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cat > "$APP/Contents/Info.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Bunker Radio</string>
+  <key>CFBundleDisplayName</key><string>Bunker Radio</string>
+  <key>CFBundleIdentifier</key><string>$LABEL.launcher</string>
+  <key>CFBundleExecutable</key><string>BunkerRadio</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
+# opens the console; starts the radio first if it was stopped (launchctl bootout, a crash)
+cat > "$APP/Contents/MacOS/BunkerRadio" << EOF
+#!/bin/bash
+if ! curl -s -m 1 -o /dev/null http://127.0.0.1:8092/; then
+    launchctl kickstart "gui/\$(id -u)/$LABEL" 2> /dev/null || launchctl bootstrap "gui/\$(id -u)" "$PLIST"
+    for _ in \$(seq 1 30); do curl -s -m 1 -o /dev/null http://127.0.0.1:8092/ && break; sleep 0.5; done
+fi
+open "http://localhost:8092/"
+EOF
+chmod +x "$APP/Contents/MacOS/BunkerRadio"
+if [ -f "$DEST/web/icon.png" ]; then
+    SET="$(mktemp -d)/AppIcon.iconset"
+    mkdir -p "$SET"
+    for n in 16 32 128 256 512; do
+        sips -z $n $n "$DEST/web/icon.png" --out "$SET/icon_${n}x${n}.png" > /dev/null
+        sips -z $((n * 2)) $((n * 2)) "$DEST/web/icon.png" --out "$SET/icon_${n}x${n}@2x.png" > /dev/null
+    done
+    iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns" || true
+    rm -rf "$(dirname "$SET")"
+fi
+touch "$APP"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2> /dev/null || true
+echo "added $APP"
+
 for _ in $(seq 1 20); do
     curl -s -o /dev/null http://127.0.0.1:8092/ && break
     sleep 1
 done
 say "Done"
-echo "Bunker Radio is running: open http://localhost:8092 in a browser, or the Bunker Radio app"
-echo "on a phone on this network. Plug in the RTL-SDR dongle if it isn't already."
+echo "Bunker Radio is running: open the Bunker Radio app (in Applications and Launchpad), or"
+echo "http://localhost:8092 in a browser, or the Bunker Radio app on a phone on this network. Plug in the RTL-SDR dongle if it isn't already."
 echo "If macOS asks whether Python may find devices on the local network or accept incoming"
 echo "connections, click Allow: the phone apps need it."
 open "http://localhost:8092/" 2> /dev/null || true
