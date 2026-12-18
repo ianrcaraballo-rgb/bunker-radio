@@ -51,3 +51,7 @@ Zadig and opens it: plug in the dongle, choose *Options > List All Devices*, pic
 - **Mac:** `launchctl bootout gui/$(id -u)/com.bunkerradio; rm -rf ~/BunkerRadio ~/Library/LaunchAgents/com.bunkerradio.plist`
 - **Windows:** delete the *Bunker Radio* shortcut from the Startup folder (`shell:startup`) and the
   folder `%LOCALAPPDATA%\BunkerRadio`.
+
+## Privacy
+
+The apps collect no personal data. See [PRIVACY.md](PRIVACY.md).
