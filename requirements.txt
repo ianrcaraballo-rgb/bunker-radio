@@ -1,0 +1,6 @@
+numpy
+scipy
+sounddevice
+zeroconf
+pyserial
+tzdata; sys_platform == "win32"

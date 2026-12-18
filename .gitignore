@@ -1,0 +1,23 @@
+# this machine's own (settings, tuning memory, location, presets edited on the radio, DMR texts)
+settings.json
+sweep.json
+adsb.json
+status.json
+console.json
+sdr.json
+dmr.json
+dmr-messages.json
+monitor.json
+hotspot.json
+release.json
+presets/
+.dmr.lock
+.settings.lock
+web/map-local.json
+*.tmp
+# installed per machine
+venv/
+bin/
+__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,52 @@
+# Bunker Radio
+
+A scanner radio for an RTL-SDR dongle, run from a Mac or a Windows PC and used from a browser or the
+Bunker Radio phone app: CB, GMRS/FRS, MURS and NOAA weather presets built in, every band from
+500 kHz to 1.7 GHz, AM/FM/SSB/WFM, DMR and NXDN digital voice and texts, a second dongle as a
+dual-band monitor, and an aircraft radar (ADS-B, from the internet).
+
+You need an RTL-SDR dongle (RTL-SDR Blog V3/V4 or similar) and an antenna.
+
+## Install on a Mac
+
+Apple-silicon Mac with macOS 26 or later for everything (an older or Intel Mac works without DMR, and
+needs [Homebrew](https://brew.sh) for the dongle driver). Open **Terminal** and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ianrcaraballo-rgb/bunker-radio/main/install-mac.sh | bash
+```
+
+It needs no administrator password, installs into your home folder (`~/BunkerRadio`) and starts with
+every login. When macOS asks whether Python may find devices on your local network or accept incoming
+connections, click **Allow** (the phone app needs it).
+
+## Install on Windows
+
+Windows 10 or 11, 64-bit. Open **PowerShell** (Start menu, type PowerShell) and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/ianrcaraballo-rgb/bunker-radio/main/install-windows.ps1 | iex
+```
+
+It installs Python if needed (from Microsoft's winget), installs into your user folder
+(`%LOCALAPPDATA%\BunkerRadio`) and starts with every sign-in. When Windows Firewall asks, allow
+**Private networks** (the phone app needs it).
+
+**The dongle driver, once:** Windows needs the WinUSB driver for the dongle. The installer downloads
+Zadig and opens it: plug in the dongle, choose *Options > List All Devices*, pick **Bulk-In, Interface
+(Interface 0)**, make sure WinUSB is selected and click **Replace Driver** (or Install Driver).
+
+## Using it
+
+- **On the computer:** open <http://localhost:8092> in a browser.
+- **On the phone:** install the Bunker Radio app, be on the same Wi-Fi, and it finds the computer by
+  itself (or type the computer's address).
+- **First start:** it finds your location from your internet address; change it in
+  **Settings > LOCATION**. The aircraft radar map is drawn for that place in a minute or two.
+- **Updates:** **Settings > UPDATES** checks this page for a newer version and installs it.
+
+## Uninstall
+
+- **Mac:** `launchctl bootout gui/$(id -u)/com.bunkerradio; rm -rf ~/BunkerRadio ~/Library/LaunchAgents/com.bunkerradio.plist`
+- **Windows:** delete the *Bunker Radio* shortcut from the Startup folder (`shell:startup`) and the
+  folder `%LOCALAPPDATA%\BunkerRadio`.

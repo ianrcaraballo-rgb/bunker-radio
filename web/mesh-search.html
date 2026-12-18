@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Message Search</title>
+<style>
+  /* Every Meshtastic message heard here (status.MESH_LOG), searched through /mesh/log. Opened over the
+     status board in an iframe; posts "search-close" to the page that opened it. */
+  :root { --silk: #c9cdb4; --silk-dim: #8a8f78; --lcd: #0a160a; --phos: #8dff6e; --phos-dim: #3f8a32;
+    --amber: #ffb000; --red: #ff4b3a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: rgba(4,5,3,.82); color: var(--silk); overflow: hidden;
+    font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; }
+  .wrap { height: 100%; display: flex; align-items: center; justify-content: center; padding: 10px; }
+  .dlg { width: min(760px, 100%); height: 100%; display: flex; flex-direction: column; padding: 14px 16px; border-radius: 10px;
+    background: linear-gradient(180deg, #24261d, #14150f); box-shadow: 0 0 0 2px #0d0e0a, 0 10px 30px rgba(0,0,0,.8); }
+  h1 { margin: 0 0 10px; font-size: 13px; letter-spacing: 3px; color: var(--silk-dim); font-weight: 700; }
+  .line { display: flex; gap: 8px; flex-wrap: wrap; }
+  input, select { height: 36px; padding: 0 10px; border-radius: 6px; border: 1px solid #3a3d31;
+    background: #0d0e0a; color: var(--phos); font: 15px "DejaVu Sans Mono", monospace; outline: none; }
+  input { flex: 1; min-width: 160px; }
+  select { font-size: 13px; max-width: 220px; }
+  input:focus, select:focus { border-color: var(--amber); }
+  button { height: 36px; padding: 0 14px; border-radius: 6px; border: 0; cursor: pointer; white-space: nowrap;
+    font: 700 12px "DejaVu Sans Mono", monospace; letter-spacing: 1px; color: #111;
+    background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  button.plain { color: var(--silk); background: #34372d; }
+  .info { font-size: 11px; color: var(--silk-dim); margin: 8px 0 6px; min-height: 14px; }
+  .list { flex: 1; min-height: 0; overflow-y: auto; border-radius: 6px; background: var(--lcd); padding: 8px 10px; }
+  .m { padding: 6px 0; border-bottom: 1px solid #16261a; }
+  .m:last-child { border-bottom: 0; }
+  .h { display: flex; gap: 10px; font-size: 11px; color: var(--phos-dim); }
+  .h .who { color: var(--amber); font-weight: 700; }
+  .h .ch { margin-left: auto; }
+  .t { color: var(--phos); font-size: 14px; margin-top: 2px; white-space: pre-wrap; word-break: break-word;
+    text-shadow: 0 0 6px rgba(141,255,110,.3); }
+  mark { background: #5a4a00; color: #ffe9a8; border-radius: 2px; }
+  .empty { color: var(--phos-dim); padding: 20px 0; text-align: center; font-size: 13px; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; }
+  .foot small { font-size: 10px; color: var(--silk-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="dlg">
+  <h1>MESHTASTIC MESSAGES · SEARCH</h1>
+  <div class="line">
+    <input id="q" placeholder="words, a name or a node id" autocomplete="off">
+    <select id="ch"><option value="">ALL CHANNELS</option><option value="direct">DIRECT TO ME</option></select>
+    <button id="go">SEARCH</button>
+  </div>
+  <div class="info" id="info"></div>
+  <div class="list" id="list"></div>
+  <div class="foot"><small id="file"></small><button class="plain" id="close">CLOSE</button></div>
+</div></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const want = new URLSearchParams(location.search).get("ch") || "";
+let timer = null, chanSig = "";
+
+function mark(text, words) {
+  let h = esc(text);
+  for (const w of words) {
+    const re = new RegExp(esc(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+    h = h.replace(re, m => `<mark>${m}</mark>`);
+  }
+  return h;
+}
+function when(iso) {
+  const t = new Date(iso);
+  if (isNaN(t)) return "";
+  return t.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }).toUpperCase() + " " +
+    t.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+async function search() {
+  const q = $("q").value.trim(), ch = $("ch").value || (chanSig ? "" : want);
+  try {
+    const r = await fetch(`/mesh/log?q=${encodeURIComponent(q)}&ch=${encodeURIComponent(ch)}&limit=300`, { cache: "no-store" });
+    const d = await r.json();
+    const sig = JSON.stringify(d.channels);
+    if (sig !== chanSig) {          // the channels the log has seen, kept in step with it
+      const cur = $("ch").value || want;
+      $("ch").innerHTML = `<option value="">ALL CHANNELS</option><option value="direct">DIRECT TO ME</option>` +
+        d.channels.map(c => `<option value="${esc(c)}">${esc(c.toUpperCase())}</option>`).join("");
+      $("ch").value = [...$("ch").options].some(o => o.value === cur) ? cur : "";
+      chanSig = sig;
+    }
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    $("info").textContent = d.total ? `${d.results.length}${d.results.length >= 300 ? "+" : ""} of ${d.total} messages` : "";
+    $("file").textContent = d.file ? "log: " + d.file : "";
+    $("list").innerHTML = d.results.length ? d.results.map(m =>
+      `<div class="m"><div class="h"><span class="who">${mark(m.sender || "Unknown", words)}</span>` +
+      `<span>${esc(when(m.received))}</span><span class="ch">${m.private ? "DIRECT" : esc(String(m.channel || "").toUpperCase())}` +
+      `${m.transport ? " · " + esc(m.transport) : ""}</span></div><div class="t">${mark(m.text, words)}</div></div>`).join("")
+      : `<div class="empty">${d.total ? "NOTHING MATCHES" : "NO MESSAGES LOGGED YET"}</div>`;
+  } catch (e) { $("info").textContent = "console bridge not answering"; }
+}
+$("go").onclick = search;
+$("ch").onchange = search;
+$("q").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+$("q").addEventListener("keydown", e => { if (e.key === "Enter") search(); });
+$("close").onclick = () => parent.postMessage("search-close", "*");
+document.addEventListener("keydown", e => { if (e.key === "Escape") parent.postMessage("search-close", "*"); });
+document.addEventListener("contextmenu", e => e.preventDefault());
+search();
+setInterval(() => { if (document.activeElement !== $("q")) search(); }, 15000);
+</script>
+<script src="/osk.js"></script>
+</body>
+</html>

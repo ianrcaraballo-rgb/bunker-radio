@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bunker Status</title>
+<style>
+  /* Bunker status board for the console's upper right (about 945x710). The same layout and rules
+     as the E-ink screen (ESP32-eInk-Dashboard/bunker.cpp on the uConsole), drawn in the scope's
+     phosphor style. Data: GET /status/data (status.py). Right-click (or hold) a card to pick
+     where its data comes from. */
+  :root {
+    --silk: #d8dcc4; --silk-dim: #9aa085;
+    --lcd: #0a160a; --lcd-glass: #0e1f0e; --phos: #8dff6e; --phos-dim: #3f8a32; --ghost: #13301a;
+    --amber: #ffb000; --red: #ff4b3a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #070906; overflow: hidden; color: var(--phos);
+    font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; user-select: none; -webkit-user-select: none; }
+  .board { position: absolute; inset: 0; padding: 10px; display: grid; gap: 9px;
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr); }
+  .row { display: grid; gap: 9px; min-height: 0; }
+  .row.wx { grid-template-columns: minmax(0, 3.6fr) minmax(0, 1fr); }
+  .row.bottom { grid-template-columns: minmax(0, 1.31fr) minmax(0, 1fr); }
+  .row.single { grid-template-columns: minmax(0, 1fr); }
+  .card.off, .row.off { display: none; }
+
+  /* a card: bezel + phosphor glass, like the scope */
+  .card { position: relative; min-height: 0; border-radius: 10px; padding: 6px;
+    background: linear-gradient(180deg, #14150f, #24261d); box-shadow: inset 0 3px 6px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.08); }
+  .glass { position: relative; height: 100%; border-radius: 6px; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 35%, var(--lcd-glass), var(--lcd) 80%);
+    box-shadow: inset 0 0 22px rgba(0,0,0,.9); text-shadow: 0 0 6px rgba(141,255,110,.4); }
+  .glass::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px); }
+  .tag { position: absolute; right: 9px; top: 6px; z-index: 3; display: flex; align-items: center; gap: 6px;
+    color: var(--phos-dim); text-shadow: none; font-size: 9px; letter-spacing: 1px; cursor: context-menu; }
+  .led { width: 7px; height: 7px; border-radius: 50%; background: #2a2c24; flex: none; box-shadow: inset 0 1px 1px rgba(0,0,0,.6); }
+  .led.ok { background: var(--phos); box-shadow: 0 0 6px var(--phos); }
+  .led.warn { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+  .led.bad { background: var(--red); box-shadow: 0 0 5px var(--red); }
+  .dim { color: var(--phos-dim); text-shadow: none; }
+  .amber { color: var(--amber); text-shadow: 0 0 8px rgba(255,176,0,.5); }
+  .red { color: var(--red); text-shadow: 0 0 8px rgba(255,75,58,.5); }
+  .fault { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; max-width: 94%;
+    padding: 3px 10px; border: 1px solid var(--amber); background: rgba(5,11,5,.9); color: var(--amber);
+    font-size: 11px; font-weight: 700; letter-spacing: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stale .cells, .stale .list { opacity: .45; }
+
+  /* header: day/date · title or alert · clock */
+  .head .glass { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 8px 16px; }
+  #day { font-size: 17px; letter-spacing: 2px; }
+  #date { font-size: 15px; letter-spacing: 2px; color: var(--phos-dim); text-shadow: none; margin-top: 3px; }
+  #title { font-size: 28px; letter-spacing: 4px; text-align: center; }
+  #title .alert { display: inline-block; padding: 5px 16px; border-radius: 6px; background: var(--red); color: #160a08;
+    text-shadow: none; font-size: 19px; font-weight: 700; letter-spacing: 2px; box-shadow: 0 0 14px rgba(255,75,58,.5); }
+  #clock { text-align: right; font-size: 44px; line-height: 1; letter-spacing: 1px; }
+  #clock small { font-size: 18px; letter-spacing: 1px; }
+  #clock .sec { color: var(--phos-dim); text-shadow: none; }
+
+  /* value cells, as the E-ink's tiles: label over a big number and its unit */
+  .cells { display: grid; height: 100%; }
+  .cells.c4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 4px; }
+  .cell + .cell::before { content: ""; position: absolute; left: 0; top: 16%; bottom: 16%; border-left: 1px solid rgba(63,138,50,.55); }
+  .cell .lbl { color: var(--silk-dim); text-shadow: none; font-size: 14px; letter-spacing: 2px; white-space: nowrap;
+    display: flex; align-items: center; gap: 6px; }
+  .cell .val { font-size: 58px; line-height: 1.05; white-space: nowrap; text-shadow: 0 0 10px rgba(141,255,110,.55); }
+  .cell .val small { font-size: 17px; margin-left: 4px; text-shadow: 0 0 6px rgba(141,255,110,.4); }
+  .cell .val sup { font-size: 20px; vertical-align: top; position: relative; top: 6px; margin-left: 2px; }
+  .cell .sub { font-size: 11px; letter-spacing: 1px; color: var(--phos-dim); text-shadow: none; min-height: 13px; white-space: nowrap; }
+  .batt { width: 70%; height: 11px; border: 1px solid var(--phos); margin-top: 6px; padding: 1px; box-shadow: 0 0 5px rgba(141,255,110,.3); }
+  .batt i { display: block; height: 100%; background: var(--phos); box-shadow: 0 0 6px var(--phos); }
+  .batt.low { border-color: var(--amber); } .batt.low i { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+  .arrow { display: inline-block; width: 12px; height: 12px; }
+
+  /* calendar and message lists */
+  .list { height: 100%; padding: 20px 14px 8px; display: flex; flex-direction: column; }   /* top: room for the source tag */
+  .ev { padding: 7px 0; border-bottom: 1px solid rgba(63,138,50,.45); }
+  .ev:last-child { border-bottom: 0; }
+  .ev .top { display: flex; justify-content: space-between; font-size: 15px; letter-spacing: 1px; color: var(--phos-dim); text-shadow: none; }
+  .ev .top .d { color: var(--phos); text-shadow: 0 0 6px rgba(141,255,110,.4); }
+  .ev.today .top .d { color: var(--amber); text-shadow: 0 0 6px rgba(255,176,0,.45); }
+  .ev .ti { font-size: 19px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { margin: auto; color: var(--phos-dim); text-shadow: none; font-size: 16px; letter-spacing: 1px; }
+  .msghead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px;
+    padding: 2px 0 7px; border-bottom: 1px solid rgba(63,138,50,.45); }
+  .msghead .who { color: var(--amber); text-shadow: 0 0 6px rgba(255,176,0,.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msgtext { font-size: 17px; line-height: 25px; margin-top: 7px; overflow: hidden; display: -webkit-box;
+    -webkit-line-clamp: 5; -webkit-box-orient: vertical; word-break: break-word; }
+  /* messages: newest first, scrollable, filtered by the channel picker in the tile's corner */
+  .msgs { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding-right: 4px;
+    scrollbar-width: thin; scrollbar-color: var(--phos-dim) transparent; }
+  .msg { border-left: 2px solid var(--phos-dim); padding-left: 9px; flex: none; }
+  .msg.pm { border-left-color: var(--amber); }
+  .msg .h { display: flex; gap: 10px; align-items: baseline; font-size: 13px; letter-spacing: 1px; color: var(--phos-dim); text-shadow: none; }
+  .msg .h .who { color: var(--amber); text-shadow: 0 0 6px rgba(255,176,0,.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg .h .ch { margin-left: auto; white-space: nowrap; }
+  .msg .t { font-size: 16px; line-height: 21px; margin-top: 2px; word-break: break-word; overflow: hidden; display: -webkit-box;
+    -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  .chansel { min-width: 0; height: 19px; padding: 0 4px; border-radius: 4px;
+    border: 1px solid #2a2c24; background: #0d0e0a; color: var(--phos-dim); font: 10px "DejaVu Sans Mono", monospace;
+    letter-spacing: 1px; outline: none; cursor: pointer; }
+  .chansel[hidden] { display: none; }
+  .meshbar { position: absolute; left: 9px; top: 4px; z-index: 3; display: flex; gap: 6px; max-width: 62%; }
+  .srchbtn { flex: none; height: 19px; padding: 0 7px; border-radius: 4px; border: 0;
+    background: #1b1d16; color: var(--silk-dim); font: 700 10px "DejaVu Sans Mono", monospace; letter-spacing: 1px; cursor: pointer; }
+  .srchbtn[hidden] { display: none; }
+  .msgfoot { margin-top: auto; font-size: 10px; letter-spacing: 1px; color: var(--phos-dim); text-shadow: none; }
+
+  /* tall slots (a phone, the iPhone Duo's open screen): the calendar and the messages each get
+     the full width, stacked, with the calendar's events on one line each and the rest for messages */
+  @media (orientation: portrait) {
+    .cells { height: auto; min-height: 124px; padding-top: 14px; }
+    #title { font-size: 21px; letter-spacing: 3px; padding: 0 10px; }
+    #clock { font-size: 36px; white-space: nowrap; }
+    #clock small { font-size: 15px; }
+    .row.bottom { display: flex; flex-direction: column; }
+    .row.bottom > .card { flex: 1; }
+    .row.bottom > [data-sec="calendar"] { flex: none; }
+    #calendar { padding: 18px 14px 6px; }
+    .ev { display: flex; align-items: baseline; gap: 16px; padding: 6px 0; }
+    .ev .top { flex: none; width: 180px; gap: 10px; }
+    .ev .ti { flex: 1; min-width: 0; margin-top: 0; }
+  }
+
+  /* provider menu (as the scope's) */
+  .menu { position: fixed; z-index: 10; min-width: 250px; padding: 6px; border-radius: 8px;
+    background: linear-gradient(180deg, #24261d, #14150f); box-shadow: 0 0 0 2px #0d0e0a, 0 10px 24px rgba(0,0,0,.7); }
+  .menu[hidden] { display: none; }
+  .menu .mtitle { color: var(--silk-dim); font-size: 10px; letter-spacing: 2px; padding: 3px 8px 6px; }
+  .menu .item { display: flex; align-items: center; gap: 9px; padding: 0 10px; height: 36px; border-radius: 6px; cursor: pointer;
+    color: var(--silk); font: 700 13px/1 "DejaVu Sans Mono", monospace; letter-spacing: 1px; }
+  .menu .item:hover { background: #34372d; }
+  .menu .item.on { color: #111; background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  .menu .item.off { color: #6d715f; }
+  .menu .item small { margin-left: auto; font-weight: 400; font-size: 10px; color: var(--silk-dim); letter-spacing: 0; padding-left: 10px; }
+  .menu .item.on small { color: #3a2a00; }
+  .menu .item .gear { margin-left: 8px; padding: 3px 7px; border-radius: 4px; font-size: 10px; letter-spacing: 1px;
+    background: #0d0e0a; color: var(--amber); border: 1px solid #3a3d31; }
+  .menu .item .gear:hover { border-color: var(--amber); }
+  .menu .item.on .gear { background: #3a2a00; color: #ffcf55; border-color: #3a2a00; }
+  .menu .sep { height: 1px; background: #3a3d31; margin: 6px 4px; }
+
+  /* SET UP form and the location dialog, over the board */
+  .overlay { position: fixed; inset: 0; z-index: 20; background: rgba(4,5,3,.82); display: flex; align-items: center;
+    justify-content: center; padding: 10px; }
+  .overlay[hidden] { display: none; }
+  .overlay iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+  .form { width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 14px 16px; border-radius: 10px;
+    background: linear-gradient(180deg, #24261d, #14150f); box-shadow: 0 0 0 2px #0d0e0a, 0 10px 30px rgba(0,0,0,.8); color: var(--silk); }
+  .form h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: 3px; color: var(--silk-dim); }
+  .form label { display: block; font-size: 10px; letter-spacing: 2px; color: var(--silk-dim); margin: 10px 0 4px; }
+  .form input, .form textarea, .form select { width: 100%; height: 34px; padding: 0 10px; border-radius: 6px; border: 1px solid #3a3d31;
+    background: #0d0e0a; color: var(--phos); font: 14px "DejaVu Sans Mono", monospace; outline: none; }
+  .form textarea { height: 90px; padding: 8px 10px; resize: vertical; }
+  .form input:focus, .form textarea:focus, .form select:focus { border-color: var(--amber); }
+  .form .note { font-size: 12px; color: var(--silk-dim); margin-top: 6px; }
+  .form .err { min-height: 16px; margin-top: 10px; font-size: 12px; color: var(--red); }
+  .form .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .form button { height: 34px; padding: 0 14px; border-radius: 6px; border: 0; cursor: pointer;
+    font: 700 12px "DejaVu Sans Mono", monospace; letter-spacing: 1px; color: #111;
+    background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  .form button.plain { color: var(--silk); background: #34372d; }
+</style>
+</head>
+<body>
+<div class="board" id="board">
+  <div class="card head" data-sec="system"><div class="glass">
+    <div><div id="day">----</div><div id="date">---</div></div>
+    <div id="title">BUNKER CARABALLO</div>
+    <div id="clock">--:--</div>
+  </div></div>
+
+  <div class="card" data-sec="power"><div class="glass"><div class="tag"></div><div class="cells c4" id="power"></div></div></div>
+
+  <div class="row wx">
+    <div class="card" data-sec="weather"><div class="glass"><div class="tag"></div><div class="cells c4" id="weather"></div></div></div>
+    <div class="card" data-sec="water"><div class="glass"><div class="tag"></div><div class="cells" id="water"></div></div></div>
+  </div>
+
+  <div class="row bottom">
+    <div class="card" data-sec="calendar"><div class="glass"><div class="tag"></div><div class="list" id="calendar"></div></div></div>
+    <div class="card" data-sec="meshtastic"><div class="glass"><div class="tag"></div><div class="meshbar"><select class="chansel" id="chansel" title="Which messages to show" hidden></select><button class="srchbtn" id="srchbtn" title="Search every message heard here" hidden>SEARCH</button></div><div class="list" id="message"></div></div></div>
+  </div>
+</div>
+<div class="menu" id="menu" hidden></div>
+<div class="overlay" id="setup" hidden><div class="form" id="form"></div></div>
+<div class="overlay" id="locwin" hidden></div>
+<script>
+"use strict";
+const SECTIONS = ["system", "power", "weather", "calendar", "meshtastic", "water"];
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("status." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("status." + k, JSON.stringify(v)); } catch (e) {} },
+};
+const choice = {};
+for (const s of SECTIONS) { const v = store.get(s, null); if (v) choice[s] = v; }
+let snap = null, bridgeDown = false, tz = undefined;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const ok = v => v != null && !isNaN(v);
+const f = (v, n = 0) => ok(v) ? Number(v).toFixed(n) : "--";
+const $ = id => document.getElementById(id);
+const card = sec => document.querySelector(`.card[data-sec="${sec}"]`);
+const sect = sec => snap && snap.sections[sec];
+
+/* ---------- header: as the E-ink (date, title or failed-service alert, clock) ---------- */
+function tick() {
+  const d = new Date();
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true })
+    .formatToParts(d).reduce((a, p) => (a[p.type] = p.value, a), {});
+  $("clock").innerHTML = `${parts.hour}:${parts.minute}<small class="sec">:${parts.second}</small> <small>${parts.dayPeriod || ""}</small>`;
+  $("day").textContent = d.toLocaleDateString("en-US", { timeZone: tz, weekday: "long" }).toUpperCase();
+  $("date").textContent = d.toLocaleDateString("en-US", { timeZone: tz, month: "short", day: "numeric", year: "numeric" }).toUpperCase();
+}
+setInterval(tick, 1000); tick();
+
+function drawHeader() {
+  const s = sect("system"), d = s && s.data;
+  let html = esc(snap && snap.title != null ? snap.title : "BUNKER CARABALLO");
+  if (bridgeDown) html = `<span class="alert">! CONSOLE BRIDGE DOWN</span>`;
+  else if (s && !s.ok && !d && s.provider !== "none") html = `<span class="alert">! ${s.provider === "local" ? "STATUS CHECK FAILED" : "BUNKER WEB UNREACHABLE"}</span>`;
+  else if (d) {
+    // like the firmware: any service offline (water excluded upstream), named if it fits
+    const failed = (d.services || []).filter(x => !x.online).map(x => x.name.toUpperCase());
+    if (failed.length) {
+      let label = failed.length === 1 ? `! ${failed[0]} DOWN` : `! ${failed[0]}, ${failed[1]}`;
+      if (failed.length > 2 || label.length > 32) label = `! ${failed.length} SERVICES DOWN`;
+      html = `<span class="alert">${esc(label)}</span>`;
+    }
+  }
+  $("title").innerHTML = html;
+}
+
+/* ---------- card frame: provider tag, LED, fault banner ---------- */
+const ago = s => s == null ? "--" : s < 90 ? `${s}S` : s < 5400 ? `${Math.round(s / 60)}M` : `${Math.round(s / 3600)}H`;
+function frame(sec) {
+  const s = sect(sec), glass = card(sec).querySelector(".glass");
+  const tag = glass.querySelector(".tag");
+  if (tag) tag.innerHTML = s ? `${esc(s.label)}${s.ok && s.age_s > 120 ? " · " + ago(s.age_s) : ""} ▾<i class="led ${bridgeDown ? "" : s.ok ? "ok" : s.data ? "warn" : "bad"}"></i>` : "";
+  let fault = glass.querySelector(".fault");
+  const msg = bridgeDown ? "BRIDGE DOWN" : !s ? "ACQUIRING" : s.ok ? null :
+    (s.data ? `${s.label}: ${s.msg} · LAST ${ago(s.age_s)}` : `${s.label}: ${s.msg}`).toUpperCase();
+  if (msg && !fault) { fault = document.createElement("div"); fault.className = "fault"; glass.appendChild(fault); }
+  if (fault) { if (msg) fault.textContent = msg; else fault.remove(); }
+  glass.classList.toggle("stale", !!msg && !!(s && s.data));
+  return s && s.data;
+}
+function cell(label, value, unit, sub = "", extra = "") {
+  return `<div class="cell"><div class="lbl">${label}</div><div class="val">${value}${unit ? `<small>${unit}</small>` : ""}</div>${extra}<div class="sub">${sub}</div></div>`;
+}
+
+/* ---------- power: BATTERY · SOLAR · HOME · FROM GRID / NET GAIN ---------- */
+function drawPower() {
+  const d = frame("power") || {};
+  const pct = ok(d.battery_pct) ? Math.max(0, Math.min(100, Math.round(d.battery_pct))) : null;
+  const low = pct != null && ok(d.reserve_pct) && pct <= d.reserve_pct + 5;
+  const bar = pct == null ? "" : `<div class="batt${low ? " low" : ""}"><i style="width:${pct}%"></i></div>`;
+  const battSub = ok(d.battery_kw) && Math.abs(d.battery_kw) >= 0.05 ? (d.battery_kw > 0 ? `DISCHARGING ${f(d.battery_kw, 1)} kW` : `CHARGING ${f(-d.battery_kw, 1)} kW`) : "";
+  // the E-ink's fourth tile: today's net from the grid; providers without it show the live grid flow
+  let grid;
+  if (ok(d.daily_net_kwh)) grid = cell(d.daily_net_kwh >= 0 ? "FROM GRID" : "NET GAIN", f(Math.abs(d.daily_net_kwh), 1), "kWh",
+    d.grid_up === false ? '<span class="red">GRID DOWN</span>' : ok(d.grid_kw) && Math.abs(d.grid_kw) >= 0.05 ? (d.grid_kw < 0 ? `EXPORTING ${f(-d.grid_kw, 1)} kW` : `IMPORTING ${f(d.grid_kw, 1)} kW`) : "TODAY");
+  else if (ok(d.grid_kw)) grid = cell("GRID", f(Math.abs(d.grid_kw), 1), "kW", d.grid_up === false ? '<span class="red">GRID DOWN</span>' : d.grid_kw < -0.05 ? "EXPORTING" : d.grid_kw > 0.05 ? "IMPORTING" : "IDLE");
+  else grid = cell("GRID TODAY", "--", "kWh");
+  $("power").innerHTML =
+    cell("BATTERY", pct == null ? "--" : `${pct}%`, "", battSub, bar) +
+    cell("SOLAR", f(d.solar_kw, 1), "kW") +
+    cell("HOME", f(d.home_kw, 1), "kW") + grid;
+}
+
+/* ---------- weather: TEMP · FEELS LIKE · WIND · UV INDEX ---------- */
+function heatIndexF(T, R) {      // NOAA/NWS Rothfusz, as the E-ink computes it
+  const simple = 0.5 * (T + 61 + (T - 68) * 1.2 + R * 0.094);
+  if (T < 80 || simple < 80) return T;
+  return -42.379 + 2.04901523 * T + 10.14333127 * R - 0.22475541 * T * R - 0.00683783 * T * T - 0.05481717 * R * R
+    + 0.00122874 * T * T * R + 0.00085282 * T * R * R - 0.00000199 * T * T * R * R;
+}
+function drawWeather() {
+  const d = frame("weather") || {};
+  const feels = ok(d.temp_f) && ok(d.humidity) ? heatIndexF(d.temp_f, d.humidity) : d.feels_f;
+  const arrow = ok(d.wind_deg) ? `<svg class="arrow" viewBox="0 0 12 12"><g transform="rotate(${d.wind_deg + 180} 6 6)"><path d="M6 0 L10 7 L6 5.5 L2 7 Z" fill="#8dff6e"/></g></svg>` : "";
+  $("weather").innerHTML =
+    cell("TEMP", f(d.temp_f) + (ok(d.temp_f) ? "<sup>F</sup>" : ""), "", ok(d.humidity) ? `HUMIDITY ${f(d.humidity)}%` : "") +
+    cell("FEELS LIKE", `<span class="${ok(feels) && feels >= 103 ? "amber" : ""}">${f(feels)}</span>` + (ok(feels) ? "<sup>F</sup>" : ""), "",
+      ok(feels) && feels >= 103 ? '<span class="amber">HEAT DANGER</span>' : ok(feels) && feels >= 90 ? "HEAT CAUTION" : "") +
+    cell(`WIND ${esc(d.wind_dir || "")} ${arrow}`, f(d.wind_mph), "mph", ok(d.gust_mph) ? `GUST ${f(d.gust_mph)} mph` : "") +
+    cell("UV INDEX", `<span class="${ok(d.uv) && d.uv >= 8 ? "amber" : ""}">${ok(d.uv) ? Math.round(d.uv) : "--"}</span>`, "",
+      !ok(d.uv) ? "" : d.uv >= 11 ? "EXTREME" : d.uv >= 8 ? "VERY HIGH" : d.uv >= 6 ? "HIGH" : d.uv >= 3 ? "MODERATE" : "LOW");
+}
+
+/* ---------- water: psi, coloured by the sensor's RED / YELLOW / GREEN ---------- */
+function drawWater() {
+  const d = frame("water") || {};
+  const col = { RED: "red", YELLOW: "amber" }[d.state] || "";
+  let sub = "";
+  if (d.fault) sub = `<span class="red">FAULT ${esc(String(d.fault).replace("_", " ").toUpperCase())}</span>`;
+  else if (d.online) sub = `<span class="${col}">${esc(d.state || "")}</span>`;
+  else sub = "NO SENSOR";
+  $("water").innerHTML = cell("WATER", `<span class="${col}">${d.online ? f(d.pressure_psi) : "--"}</span>`, "psi", sub);
+}
+
+/* ---------- calendar: next three, as the E-ink ---------- */
+function drawCalendar() {
+  const d = frame("calendar"), el = $("calendar");
+  const today = new Date().toLocaleDateString("en-US", { timeZone: tz, month: "short", day: "numeric" }).toUpperCase();
+  const evs = (d && d.events || []).slice(0, 3);
+  el.innerHTML = evs.length ? evs.map(e => `<div class="ev${e.date === today ? " today" : ""}"><div class="top">` +
+      `<span class="d">${esc(e.date === today ? "TODAY" : e.date)}</span><span>${esc(e.time)}</span></div>` +
+      `<div class="ti">${esc(e.title)}</div></div>`).join("")
+    : `<div class="empty">${d ? "NO UPCOMING EVENTS" : ""}</div>`;
+}
+
+/* ---------- message: the latest private Meshtastic message, as the E-ink ---------- */
+function received(iso) {
+  if (!iso) return "";
+  const t = new Date(iso);
+  const day = x => x.toLocaleDateString("en-US", { timeZone: tz });
+  return day(t) === day(new Date())
+    ? t.toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" })
+    : t.toLocaleDateString("en-US", { timeZone: tz, month: "short", day: "numeric" }).toUpperCase();
+}
+let meshChan = store.get("meshChan", "all");      // "all", "direct" or "ch:<channel name>", per screen
+let msgSig = "";
+// DMR texts the radio decoded (/dmr/messages), shown with the mesh messages on channel "DMR"
+let dmrMsgs = [];
+async function pollDmr() {
+  try {
+    const r = await fetch("/dmr/messages?limit=100", { cache: "no-store" });
+    if (r.ok) {
+      const j = await r.json();
+      dmrMsgs = (j.messages || []).map(m => ({ sender: `DMR ${m.src ?? "?"}`, received: new Date(m.t * 1000).toISOString(),
+        channel: "DMR", private: !!m.to_me, text: m.text, dmr: true,
+        to: m.to_me ? "TO ME" : m.dst != null ? `TO ${m.dst}` : "" }));
+      drawMessage();
+    }
+  } catch (e) {}
+  setTimeout(pollDmr, 5000);
+}
+pollDmr();
+function drawMessage() {
+  const d0 = frame("meshtastic"), el = $("message"), sel = $("chansel");
+  const d = d0 || (dmrMsgs.length ? { messages: [], channels: [], dmrOnly: true } : null);
+  const msgs = [...(d && d.messages || []), ...dmrMsgs].sort((a, b) => (Date.parse(b.received) || 0) - (Date.parse(a.received) || 0));
+  const chans = [...new Set([...(d && d.channels || []), ...msgs.map(m => m.channel)].filter(c => c != null && c !== "").map(String))];
+  const count = k => { const n = msgs.filter(k).length; return n ? ` (${n})` : ""; };
+  const opts = [["all", "ALL CHANNELS" + count(() => true)], ["direct", "DIRECT TO ME" + count(m => m.private)],
+    ...chans.map(c => ["ch:" + c, c.toUpperCase() + count(m => !m.private && String(m.channel ?? "") === c)])];
+  const optSig = JSON.stringify(opts);
+  if (sel.dataset.sig !== optSig) {
+    sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+    sel.dataset.sig = optSig;
+  }
+  if (!opts.some(o => o[0] === meshChan)) meshChan = "all";
+  if (sel.value !== meshChan) sel.value = meshChan;
+  sel.hidden = !d;
+  $("srchbtn").hidden = !d0 || (sect("meshtastic") || {}).provider === "bunker";
+  const shown = msgs.filter(m => meshChan === "all" || (meshChan === "direct" ? m.private : "ch:" + String(m.channel ?? "") === meshChan));
+  const foot = d && !d.dmrOnly ? `<div class="msgfoot">△ ${f(d.active_nodes)} NODES ACTIVE · ${f(d.window_min)} MIN${d.online === false ? ' · <span class="red">NODE OFFLINE</span>' : ""}</div>` : "";
+  const html = shown.length
+    ? `<div class="msgs">` + shown.map(m => `<div class="msg${m.private ? " pm" : ""}"><div class="h">` +
+        `<span class="who">${esc(m.sender || "Unknown")}</span><span>${esc(received(m.received))}</span>` +
+        `<span class="ch">${m.dmr ? esc(m.to) + " · DMR" : m.private ? "DIRECT" : esc(String(m.channel ?? "").toUpperCase())}</span></div>` +
+        `<div class="t">${esc(m.text)}</div></div>`).join("") + `</div>${foot}`
+    : `<div class="empty">${d ? (msgs.length ? "NO MESSAGES ON THIS CHANNEL YET" : "NO MESSAGES YET") : ""}</div>${foot}`;
+  if (html !== msgSig) {             // redrawn only when something changed, so a scrolled list stays put
+    const list = el.querySelector(".msgs"), top = list ? list.scrollTop : 0;
+    el.innerHTML = html; msgSig = html;
+    const nl = el.querySelector(".msgs"); if (nl) nl.scrollTop = top;
+  }
+}
+$("chansel").addEventListener("change", e => { meshChan = e.target.value; store.set("meshChan", meshChan); drawMessage(); });
+$("chansel").addEventListener("contextmenu", e => e.stopPropagation());
+$("srchbtn").addEventListener("click", e => { e.stopPropagation(); openSearch(); });
+$("srchbtn").addEventListener("contextmenu", e => e.stopPropagation());
+
+/* ---------- tiles set to "off" in status.json are left out; the rest fill the board ---------- */
+const ROW_HEIGHT_WIDE = { power: "minmax(0, 1fr)", wx: "minmax(0, 1fr)", bottom: "minmax(0, 1.35fr)" };
+// in a tall slot the value rows take what they need and the calendar + messages the rest
+const ROW_HEIGHT_TALL = { power: "auto", wx: "auto", bottom: "minmax(0, 1fr)" };
+const tall = matchMedia("(orientation: portrait)");
+tall.addEventListener("change", () => layout());
+function layout() {
+  const ROW_HEIGHT = tall.matches ? ROW_HEIGHT_TALL : ROW_HEIGHT_WIDE;
+  const off = sec => !!(snap && snap.sections[sec] && snap.sections[sec].provider === "off");
+  for (const c of document.querySelectorAll(".card[data-sec]")) c.classList.toggle("off", off(c.dataset.sec));
+  const rows = ["auto"];
+  if (!off("power")) rows.push(ROW_HEIGHT.power);
+  for (const name of ["wx", "bottom"]) {
+    const row = document.querySelector(".row." + name);
+    const shown = [...row.children].filter(c => !c.classList.contains("off")).length;
+    row.classList.toggle("off", !shown);
+    row.classList.toggle("single", shown === 1);
+    if (shown) rows.push(ROW_HEIGHT[name]);
+  }
+  $("board").style.gridTemplateRows = rows.join(" ");
+}
+
+function drawAll() {
+  if (snap) tz = snap.timezone || undefined;
+  layout();
+  frame("system"); drawHeader(); drawPower(); drawWeather(); drawWater(); drawCalendar(); drawMessage();
+  renderMenu();
+}
+
+/* ---------- data ---------- */
+// A pick made on this screen (right-click) holds until the section's default is changed (in
+// Settings, or a SET UP form on any screen): then every screen follows the new default.
+const seenDefault = store.get("defaults", null) || {};
+if (store.get("defaults", null) === null) {          // first load of this version: older picks give way once
+  for (const sec of SECTIONS) { delete choice[sec]; try { localStorage.removeItem("status." + sec); } catch (e) {} }
+}
+function followDefaults() {
+  if (!snap) return;
+  let changed = false;
+  for (const [sec, s] of Object.entries(snap.sections)) {
+    if (seenDefault[sec] !== undefined && seenDefault[sec] !== s.default && choice[sec]) {
+      delete choice[sec];
+      try { localStorage.removeItem("status." + sec); } catch (e) {}
+    }
+    if (seenDefault[sec] !== s.default) { seenDefault[sec] = s.default; changed = true; }
+  }
+  if (changed) store.set("defaults", seenDefault);
+}
+
+async function poll() {
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const q = new URLSearchParams(choice).toString();
+    const r = await fetch(`/status/data${q ? "?" + q : ""}`, { cache: "no-store", signal: ctl.signal });
+    if (!r.ok) throw new Error(r.status);
+    snap = await r.json(); bridgeDown = false;
+    followDefaults();
+  } catch (e) { bridgeDown = true; }
+  finally { clearTimeout(to); drawAll(); setTimeout(poll, 2000); }
+}
+
+/* ---------- right-click provider menu ---------- */
+const menu = $("menu");
+let menuSec = null;
+const NAMES = { system: "SYSTEM STATUS", power: "POWER", weather: "WEATHER", calendar: "CALENDAR", meshtastic: "MESSAGES · MESHTASTIC", water: "WATER" };
+function renderMenu() {
+  if (!menuSec || !snap) return;
+  const s = snap.sections[menuSec];
+  if (menu.dataset.sec !== menuSec) {
+    const hasForm = p => settings && ((settings.sections[menuSec] || {}).providers || {})[p] &&
+      settings.sections[menuSec].providers[p].fields.length;
+    menu.innerHTML = `<div class="mtitle">${NAMES[menuSec]} SOURCE</div>` +
+      s.providers.map(p => `<div class="item" data-p="${p.id}"><i class="led"></i>${esc(p.label)}<small></small>` +
+        (hasForm(p.id) ? `<span class="gear" data-setup="${p.id}">SET UP</span>` : "") + `</div>`).join("") +
+      (menuSec === "system" ? `<div class="sep"></div><div class="item" data-act="title"><i class="led"></i>BOARD TITLE…<small></small></div>` +
+        `<div class="item" data-act="location"><i class="led"></i>LOCATION…<small></small></div>` : "") +
+      `<div class="sep"></div><div class="item" data-act="settings"><i class="led"></i>ALL SETTINGS…<small></small></div>`;
+    menu.dataset.sec = menuSec;
+  }
+  for (const it of menu.querySelectorAll(".item[data-p]")) {
+    const p = s.providers.find(x => x.id === it.dataset.p), on = s.provider === p.id;
+    it.classList.toggle("on", on); it.classList.toggle("off", !p.ready);
+    it.querySelector(".led").className = "led " + (on ? (s.ok ? "ok" : s.data ? "warn" : "bad") : p.state);
+    const note = !p.ready ? "not set up" : on && !s.ok ? s.msg : p.id === s.default ? "default" : "";
+    const sm = it.querySelector("small");
+    if (sm.textContent !== note) sm.textContent = note;
+  }
+}
+function openMenu(sec, x, y) {
+  loadSettings();
+  menuSec = sec; menu.dataset.sec = ""; renderMenu(); menu.hidden = false;
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + "px";
+  menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + "px";
+}
+function closeMenu() { menuSec = null; menu.hidden = true; }
+menu.addEventListener("click", e => {
+  const it = e.target.closest(".item"); if (!it) return;
+  const sec = menuSec, p = it.dataset.p;
+  if (it.dataset.act === "title") { closeMenu(); return openTitle(); }
+  if (it.dataset.act === "location") { closeMenu(); return openLocation(); }
+  if (it.dataset.act === "settings") { closeMenu(); return openSettings(sec); }
+  const prov = snap.sections[sec].providers.find(x => x.id === p);
+  if (e.target.closest(".gear") || (prov && !prov.ready)) { closeMenu(); return openSetup(sec, p); }
+  choice[sec] = p; store.set(sec, p);
+  const s = snap.sections[sec];
+  snap.sections[sec] = { ...s, provider: p, label: (s.providers.find(x => x.id === p) || {}).label || "", ok: false, msg: "connecting", data: null };
+  closeMenu(); drawAll();
+});
+document.addEventListener("pointerdown", e => { if (menuSec && !menu.contains(e.target)) closeMenu(); }, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
+document.addEventListener("contextmenu", e => {
+  e.preventDefault();
+  const t = e.target.closest("[data-sec]");
+  if (t && snap) openMenu(t.dataset.sec, e.clientX, e.clientY);
+});
+for (const t of document.querySelectorAll("[data-sec]")) {      // touch: hold 0.6 s
+  let timer = null;
+  t.addEventListener("pointerdown", e => { if (e.pointerType === "touch") timer = setTimeout(() => snap && openMenu(t.dataset.sec, e.clientX, e.clientY), 600); });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) t.addEventListener(ev, () => clearTimeout(timer));
+}
+/* ---------- SET UP: a provider's addresses and keys, saved to status.json on this machine ---------- */
+let settings = null;
+async function loadSettings() {
+  try { settings = await (await fetch("/status/settings", { cache: "no-store" })).json(); if (menuSec) { menu.dataset.sec = ""; renderMenu(); } }
+  catch (e) {}
+}
+const form = $("form"), setupWin = $("setup");
+function closeSetup() { setupWin.hidden = true; form.innerHTML = ""; }
+async function openSetup(sec, p) {
+  await loadSettings();
+  const info = settings && settings.sections[sec] && settings.sections[sec].providers[p];
+  if (!info) return;
+  form.innerHTML = `<h2>${esc(NAMES[sec])} · ${esc(info.label)}</h2>` +
+    info.fields.map(f => `<label>${esc(f.label)}</label>` + (f.kind === "select"
+      ? `<select data-k="${f.key}">` + f.options.map(o => `<option${o === f.value ? " selected" : ""}>${esc(o)}</option>`).join("") + `</select>`
+      : f.kind === "list"
+      ? `<textarea data-k="${f.key}" spellcheck="false">${esc(f.value)}</textarea>`
+      : `<input data-k="${f.key}" type="${f.kind === "secret" ? "password" : "text"}" value="${esc(f.value)}" autocomplete="off" spellcheck="false"` +
+        (f.kind === "secret" && f.set ? ` placeholder="saved (leave blank to keep)"` : "") + `>`)).join("") +
+    (info.note ? `<div class="note">${esc(info.note)}</div>` : "") +
+    (info.help ? `<div class="note">${esc(info.help)}</div>` : "") +
+    `<div class="note">Saved on this machine only.</div><div class="err" id="ferr"></div>` +
+    `<div class="btns"><button class="plain" id="fcancel">CANCEL</button><button id="fsave">SAVE &amp; USE</button></div>`;
+  setupWin.hidden = false;
+  const first = form.querySelector("input, textarea"); if (first) first.focus();
+  $("fcancel").onclick = closeSetup;
+  $("fsave").onclick = async () => {
+    const fields = {};
+    for (const el of form.querySelectorAll("[data-k]")) fields[el.dataset.k] = el.value;
+    try {
+      const r = await fetch("/status/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ section: sec, provider: p, fields, use: true }) });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.error || "not saved");
+      choice[sec] = p; store.set(sec, p);
+      closeSetup(); loadSettings();
+    } catch (e) { $("ferr").textContent = e.message; }
+  };
+}
+function openTitle() {
+  form.innerHTML = `<h2>BOARD TITLE</h2><label>Shown in the middle of the header</label>` +
+    `<input id="ttl" maxlength="32" value="${esc(snap && snap.title || "")}" autocomplete="off" spellcheck="false">` +
+    `<div class="err" id="ferr"></div><div class="btns"><button class="plain" id="fcancel">CANCEL</button><button id="fsave">SAVE</button></div>`;
+  setupWin.hidden = false; $("ttl").focus();
+  $("fcancel").onclick = closeSetup;
+  $("fsave").onclick = async () => {
+    try {
+      const r = await fetch("/status/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: $("ttl").value }) });
+      if (!(await r.json()).ok) throw new Error("not saved");
+      closeSetup();
+    } catch (e) { $("ferr").textContent = e.message; }
+  };
+}
+setupWin.addEventListener("pointerdown", e => { if (e.target === setupWin) closeSetup(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !setupWin.hidden) closeSetup(); });
+
+/* ---------- the settings page: over the whole console, or on its own ---------- */
+function openSettings(sec) {
+  if (parent !== window) parent.postMessage({ openSettings: "sources" }, "*");
+  else location.href = "/settings#sources";
+}
+
+/* ---------- location dialog (web/location.html) ---------- */
+const locWin = $("locwin");
+function openLocation() { locWin.innerHTML = `<iframe src="/location/page" title="Location"></iframe>`; locWin.hidden = false; }
+function openSearch() {
+  const ch = meshChan.startsWith("ch:") ? meshChan.slice(3) : meshChan === "direct" ? "direct" : "";
+  locWin.innerHTML = `<iframe src="/mesh/search?ch=${encodeURIComponent(ch)}" title="Search messages"></iframe>`; locWin.hidden = false;
+}
+addEventListener("message", e => {
+  if (e.data === "location-close" || e.data === "search-close") { locWin.hidden = true; locWin.innerHTML = ""; }
+});
+loadSettings();
+poll();
+</script>
+<script src="/osk.js"></script>
+</body>
+</html>

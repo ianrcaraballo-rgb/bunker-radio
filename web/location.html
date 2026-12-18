@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Location</title>
+<style>
+  /* Where this machine is (location.py). Opened over the radar scope or the status board in an
+     iframe; posts "location-close" (and "location-saved") to the page that opened it. */
+  :root { --silk: #c9cdb4; --silk-dim: #8a8f78; --lcd: #0a160a; --phos: #8dff6e; --phos-dim: #3f8a32;
+    --amber: #ffb000; --red: #ff4b3a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: rgba(4,5,3,.82); color: var(--silk); overflow: hidden;
+    font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; }
+  .wrap { height: 100%; display: flex; align-items: center; justify-content: center; padding: 10px; }
+  .dlg { width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 14px 16px; border-radius: 10px;
+    background: linear-gradient(180deg, #24261d, #14150f); box-shadow: 0 0 0 2px #0d0e0a, 0 10px 30px rgba(0,0,0,.8); }
+  h1 { margin: 0 0 10px; font-size: 13px; letter-spacing: 3px; color: var(--silk-dim); font-weight: 700; }
+  .now { padding: 10px 12px; border-radius: 6px; background: var(--lcd); color: var(--phos); margin-bottom: 12px;
+    text-shadow: 0 0 6px rgba(141,255,110,.35); }
+  .now .n { font-size: 17px; letter-spacing: 1px; }
+  .now .c { font-size: 12px; color: var(--phos-dim); text-shadow: none; margin-top: 4px; }
+  .sec { margin-top: 12px; }
+  .lbl { font-size: 10px; letter-spacing: 2px; color: var(--silk-dim); margin-bottom: 5px; }
+  .line { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border-radius: 6px; border: 1px solid #3a3d31;
+    background: #0d0e0a; color: var(--phos); font: 15px "DejaVu Sans Mono", monospace; outline: none; }
+  input:focus { border-color: var(--amber); }
+  button { height: 36px; padding: 0 14px; border-radius: 6px; border: 0; cursor: pointer; white-space: nowrap;
+    font: 700 12px "DejaVu Sans Mono", monospace; letter-spacing: 1px; color: #111;
+    background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  button.plain { color: var(--silk); background: #34372d; }
+  button:disabled { opacity: .5; cursor: default; }
+  .results { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .res { padding: 8px 10px; border-radius: 6px; background: #1b1d16; cursor: pointer; font-size: 13px; }
+  .res:hover { background: #34372d; }
+  .res small { color: var(--silk-dim); margin-left: 8px; }
+  .msg { min-height: 18px; margin-top: 10px; font-size: 12px; color: var(--silk-dim); }
+  .msg.err { color: var(--red); }
+  .msg.ok { color: var(--phos); }
+  .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+  .note { font-size: 11px; color: var(--silk-dim); margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="dlg">
+  <h1>LOCATION OF THIS RADIO</h1>
+  <div class="now"><div class="n" id="name">--</div><div class="c" id="coords"></div></div>
+
+  <div class="sec">
+    <div class="lbl">FIND IT FROM THE INTERNET CONNECTION</div>
+    <div class="line"><button id="detect">DETECT</button></div>
+    <div class="note">Approximate: the town your internet provider places you in. Search or enter the exact position for better.</div>
+  </div>
+
+  <div class="sec">
+    <div class="lbl">SEARCH A TOWN, CITY OR POSTAL CODE</div>
+    <div class="line"><input id="q" placeholder="e.g. Fajardo" autocomplete="off"><button id="search">SEARCH</button></div>
+    <div class="results" id="results"></div>
+  </div>
+
+  <div class="sec">
+    <div class="lbl">OR ENTER LATITUDE AND LONGITUDE</div>
+    <div class="line"><input id="lat" placeholder="latitude"><input id="lon" placeholder="longitude"><button id="manual">USE</button></div>
+  </div>
+
+  <div class="msg" id="msg"></div>
+  <div class="foot"><button class="plain" id="close">CLOSE</button></div>
+</div></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const SOURCES = { detected: "found from the internet connection", search: "picked from a search", manual: "entered by hand", default: "bunker default" };
+const MAP = { building: "radar map: rebuilding around here (a minute or two)", ok: "radar map: built for here",
+  failed: "radar map: rebuild failed (no internet?)", packaged: "" };
+let mapTimer = null;
+
+function say(text, kind = "") { $("msg").textContent = text; $("msg").className = "msg " + kind; }
+function show(loc) {
+  if (!loc.set) { $("name").textContent = "NOT SET"; $("coords").textContent = ""; return; }
+  $("name").textContent = loc.name || "--";
+  $("coords").textContent = `${Number(loc.lat).toFixed(4)}, ${Number(loc.lon).toFixed(4)} · ${SOURCES[loc.source] || loc.source}` +
+    (loc.timezone ? ` · ${loc.timezone}` : "");
+  if (MAP[loc.map]) say(MAP[loc.map], loc.map === "failed" ? "err" : loc.map === "ok" ? "ok" : "");
+  clearTimeout(mapTimer);
+  if (loc.map === "building") mapTimer = setTimeout(load, 4000);
+}
+async function load() {
+  try { show(await (await fetch("/location", { cache: "no-store" })).json()); }
+  catch (e) { say("console bridge not answering", "err"); }
+}
+async function post(body) {
+  const r = await fetch("/location", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.error || "failed");
+  return d;
+}
+async function save(p, source) {
+  say("saving…");
+  try {
+    const d = await post({ op: "save", lat: p.lat, lon: p.lon, name: p.name, timezone: p.timezone, source });
+    show(d);
+    parent.postMessage("location-saved", "*");
+  } catch (e) { say(e.message, "err"); }
+}
+function busy(btn, on) { btn.disabled = on; }
+
+$("detect").onclick = async () => {
+  busy($("detect"), true); say("asking the internet where this connection is…");
+  try { const d = await post({ op: "detect" }); await save(d, "detected"); }
+  catch (e) { say(e.message, "err"); }
+  busy($("detect"), false);
+};
+async function doSearch() {
+  const text = $("q").value.trim();
+  if (!text) return;
+  busy($("search"), true); say("searching…"); $("results").innerHTML = "";
+  try {
+    const d = await post({ op: "search", text });
+    if (!d.results.length) say("nothing found; try a nearby town", "err");
+    else say("pick one:");
+    $("results").innerHTML = d.results.map((r, i) =>
+      `<div class="res" data-i="${i}">${esc(r.name)}<small>${r.lat.toFixed(3)}, ${r.lon.toFixed(3)}</small></div>`).join("");
+    for (const el of $("results").children) el.onclick = () => { $("results").innerHTML = ""; save(d.results[el.dataset.i], "search"); };
+  } catch (e) { say(e.message, "err"); }
+  busy($("search"), false);
+}
+$("search").onclick = doSearch;
+$("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+$("manual").onclick = () => save({ lat: $("lat").value, lon: $("lon").value, name: "" }, "manual");
+$("close").onclick = () => parent.postMessage("location-close", "*");
+document.addEventListener("keydown", e => { if (e.key === "Escape") parent.postMessage("location-close", "*"); });
+document.addEventListener("contextmenu", e => e.preventDefault());
+load();
+</script>
+<script src="/osk.js"></script>
+</body>
+</html>

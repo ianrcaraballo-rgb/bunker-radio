@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio Settings</title>
+<style>
+  /* Every per-machine setting in one place: the radio's receiver (sdr.json), the location
+     (location.py), the console's title and displays, and each status-board source with its
+     addresses, keys and passwords (status.py). Opened over the console (it posts
+     "settings-close" to the page that opened it) or on its own at /settings. */
+  :root { --silk: #c9cdb4; --silk-dim: #8a8f78; --lcd: #0a160a; --phos: #8dff6e; --phos-dim: #3f8a32;
+    --amber: #ffb000; --red: #ff4b3a; --line: #3a3d31; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0c08; color: var(--silk); overflow: hidden;
+    font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; }
+  .top { position: absolute; left: 0; right: 0; top: 0; height: 56px; display: flex; align-items: center; gap: 16px;
+    padding: 0 18px; background: linear-gradient(180deg, #24261d, #14150f); box-shadow: 0 2px 0 #0d0e0a; z-index: 2; }
+  .top h1 { margin: 0; font-size: 16px; letter-spacing: 4px; color: var(--silk); flex: 1; }
+  .nav { display: flex; gap: 6px; flex-wrap: wrap; }
+  .nav a { color: var(--silk-dim); text-decoration: none; font-size: 11px; letter-spacing: 2px; padding: 6px 9px; border-radius: 5px; }
+  .nav a:hover { background: #34372d; color: var(--silk); }
+  .body { position: absolute; left: 0; right: 0; top: 56px; bottom: 0; overflow-y: auto; padding: 16px 18px 40px; }
+  .grid { max-width: 1400px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 14px; }
+  .card { border-radius: 10px; padding: 14px 16px; background: linear-gradient(180deg, #1b1d16, #131410);
+    box-shadow: inset 0 0 0 1px #24261d; scroll-margin-top: 10px; }
+  .card.wide { grid-column: 1 / -1; }
+  h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: 3px; color: var(--amber); }
+  h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; color: var(--silk); }
+  label { display: block; font-size: 10px; letter-spacing: 1px; color: var(--silk-dim); margin: 10px 0 4px; }
+  input[type=text], input[type=password], select, textarea { width: 100%; height: 34px; padding: 0 10px; border-radius: 6px;
+    border: 1px solid var(--line); background: #0d0e0a; color: var(--phos); font: 14px "DejaVu Sans Mono", monospace; outline: none; }
+  textarea { height: 84px; padding: 8px 10px; resize: vertical; }
+  select { appearance: none; cursor: pointer; }
+  input:focus, select:focus, textarea:focus { border-color: var(--amber); }
+  input:disabled { opacity: .45; }
+  .row { display: flex; gap: 8px; align-items: flex-end; }
+  .row > * { flex: 1; min-width: 0; }
+  .row > .narrow { flex: 0 0 110px; }
+  .choice { display: flex; align-items: center; gap: 9px; margin: 8px 0; cursor: pointer; font-size: 14px; }
+  .choice input { accent-color: var(--amber); width: 16px; height: 16px; }
+  .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; align-items: center; }
+  .btns .msg { flex: 1; font-size: 12px; color: var(--silk-dim); }
+  .msg.ok { color: var(--phos); } .msg.err { color: var(--red); }
+  button { height: 34px; padding: 0 14px; border-radius: 6px; border: 0; cursor: pointer; white-space: nowrap;
+    font: 700 12px "DejaVu Sans Mono", monospace; letter-spacing: 1px; color: #111;
+    background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  button.plain { color: var(--silk); background: #34372d; }
+  button:disabled { opacity: .5; cursor: default; }
+  .lcd { padding: 9px 12px; border-radius: 6px; background: var(--lcd); color: var(--phos); font-size: 14px;
+    text-shadow: 0 0 6px rgba(141,255,110,.3); }
+  .lcd small { display: block; color: var(--phos-dim); text-shadow: none; font-size: 11px; margin-top: 3px; }
+  .uplog { margin-top: 8px; max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: 6px; background: #0d0e0a;
+    color: var(--phos-dim); font: 11px/15px "DejaVu Sans Mono", monospace; white-space: pre-wrap; }
+  .uplog[hidden] { display: none; }
+  .srcst { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; }
+  .srcst div { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+  .srcst b { flex: 0 0 82px; color: var(--silk); font-weight: 700; letter-spacing: 1px; font-size: 11px; }
+  .srcst span { color: var(--silk-dim); }
+  .srcst .ok { color: var(--phos); } .srcst .bad { color: var(--red); } .srcst .pick { color: var(--amber); }
+  .help { font-size: 11px; line-height: 16px; color: var(--silk-dim); margin-top: 8px; }
+  .src { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+  .src:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr)); gap: 0 28px; }
+  .sources .src { border-top: 1px solid var(--line); margin-top: 0; padding: 12px 0; }
+  .nets { margin-top: 8px; max-height: 260px; overflow-y: auto; border-radius: 6px; background: #0d0e0a; }
+  .net { display: flex; align-items: center; gap: 10px; padding: 0 12px; height: 42px; cursor: pointer; font-size: 14px;
+    border-bottom: 1px solid #1b1d16; color: var(--silk); }
+  .net:hover { background: #1b1d16; }
+  .net.sel { background: #2a2c22; box-shadow: inset 3px 0 0 var(--amber); }
+  .net .n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .net .s { color: var(--silk-dim); font-size: 11px; }
+  .net .on { color: var(--phos); font-size: 11px; letter-spacing: 1px; }
+  .bars { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
+  .bars i { width: 4px; background: #34372d; display: block; } .bars i.f { background: var(--phos); }
+  .netpick[hidden], .row[hidden], #oskrow[hidden], .card[hidden], .nav a[hidden] { display: none; }
+  .wired { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; }
+  .wired span { flex: 1; color: var(--silk-dim); }
+  .overlay { position: fixed; inset: 0; z-index: 10; }
+  /* a phone (the apps show this page full screen, ?app=1): title and CLOSE on one line, the section
+     links scrolling sideways under them, and every card one column wide */
+  @media (max-width: 640px) {
+    .top { height: 92px; flex-wrap: wrap; align-content: center; row-gap: 4px; padding: 6px 12px 0; }
+    .top h1 { font-size: 15px; letter-spacing: 3px; }
+    .nav { order: 3; flex: 0 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -6px; }
+    .nav::-webkit-scrollbar { display: none; }
+    .nav a { flex: none; padding: 8px 9px; }
+    .body { top: 92px; padding: 12px 10px 40px; }
+    .card { padding: 12px; }
+    .btns { flex-wrap: wrap; }
+    .btns .msg { flex: 1 0 100%; order: -1; }
+    .row > .narrow { flex-basis: 84px; }
+    .net { padding: 0 10px; gap: 8px; }
+    .uplog { max-height: 140px; }
+  }
+  .overlay[hidden] { display: none; }
+  .overlay iframe { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>SETTINGS</h1>
+  <div class="nav"><a href="#network">NETWORK</a><a href="#radio">RADIO</a><a href="#location">LOCATION</a><a href="#console">CONSOLE</a><a href="#adsb">ADS-B</a><a href="#updates">UPDATES</a><a href="#sources">STATUS SOURCES</a></div>
+  <button class="plain" id="close">CLOSE</button>
+</div>
+<div class="body"><div class="grid">
+
+  <div class="card" id="network">
+    <h2>NETWORK</h2>
+    <div class="lcd" id="netnow">--</div>
+    <div id="wiredrows"></div>
+    <div class="row" style="align-items:center;margin-top:10px">
+      <div style="font-size:12px;letter-spacing:1px;color:var(--silk)">WI-FI NETWORKS</div>
+      <button class="plain narrow" id="wifionoff" style="flex:0 0 auto">WI-FI OFF</button>
+      <button class="plain narrow" id="netscan" style="flex:0 0 auto">SCAN</button>
+    </div>
+    <div class="nets" id="netlist"><div class="net"><span class="s">press SCAN</span></div></div>
+    <div class="netpick" id="netpick" hidden>
+      <div class="row">
+        <div><label id="netpwlabel">Password</label><input type="password" id="netpw" autocomplete="off" spellcheck="false"></div>
+        <button class="plain narrow" id="netshow" style="flex:0 0 70px">SHOW</button>
+      </div>
+      <div class="row" id="nethiddenrow" hidden><div><label>Network name (hidden network)</label><input type="text" id="netssid" autocomplete="off" spellcheck="false"></div></div>
+    </div>
+    <div class="help">Pick a network and type its password (the keyboard appears on the bunker's own screen). If you are
+      using this page over that same network from a phone, it loses the bunker for a moment while it switches; a
+      network change from far away can leave the bunker unreachable until it is back on one you can reach.</div>
+    <div class="btns"><span class="msg" id="netmsg"></span><button class="plain" id="netother">OTHER…</button>
+      <button class="plain" id="netforget" hidden>FORGET</button><button id="netgo" disabled>CONNECT</button></div>
+    <div class="src" style="margin-top:14px;padding-top:12px">
+      <label class="choice" style="margin-top:0"><input type="checkbox" id="hson"> Setup hotspot when there is no network</label>
+      <div class="lcd" id="hsinfo">--</div>
+      <div class="row"><div><label>Hotspot password (8 or more characters)</label><input type="text" id="hspw" autocomplete="off" spellcheck="false"></div>
+        <button class="plain narrow" id="hssave" style="flex:0 0 auto">SAVE</button></div>
+      <div class="help">With no Wi-Fi or cable for 2 minutes (a new bunker, or one moved to another place) the bunker opens
+        its own Wi-Fi network. Join it from the phone, then in the app (or a browser at the address shown) pick the
+        real network here. The hotspot closes once the bunker is on a network.</div>
+    </div>
+  </div>
+
+  <div class="card" id="radio">
+    <h2>RADIO RECEIVER</h2>
+    <label class="choice"><input type="radio" name="src" value="local"> The SDR plugged into this machine (USB)</label>
+    <label class="choice"><input type="radio" name="src" value="network"> A receiver on the network (rtl_tcp)</label>
+    <div class="row">
+      <div><label>Address (IP or name)</label><input type="text" id="host" placeholder="192.168.1.50" autocomplete="off" spellcheck="false"></div>
+      <div class="narrow"><label>Port</label><input type="text" id="port" placeholder="1234" autocomplete="off"></div>
+    </div>
+    <div class="help">Any rtl_tcp server works (a Raspberry Pi with a dongle, another computer running rtl_tcp), and so
+      does another of these radios: its port 1234 lends its dongle, and that radio goes quiet while this one uses it.
+      The radio restarts on the new receiver when you save.</div>
+    <div class="btns"><span class="msg" id="sdrmsg"></span><button class="plain" id="sdrtest">TEST</button><button id="sdrsave">SAVE</button></div>
+  </div>
+
+  <div class="card" id="location">
+    <h2>LOCATION</h2>
+    <div class="lcd" id="loc">--</div>
+    <div class="help">Centres the ADS-B radar and its map, the weather, the Meshtastic radius and the clock's time zone.</div>
+    <div class="btns"><button id="locchange">CHANGE…</button></div>
+  </div>
+
+  <div class="card" id="console">
+    <h2>CONSOLE</h2>
+    <label>Status board title</label>
+    <input type="text" id="title" maxlength="32" autocomplete="off" spellcheck="false">
+    <label>Displays above the radio</label>
+    <label class="choice"><input type="checkbox" id="p-adsb"> ADS-B radar scope</label>
+    <label class="choice"><input type="checkbox" id="p-status"> Status board</label>
+    <div id="oskrow" hidden><label>Typing on this screen</label>
+      <label class="choice"><input type="checkbox" id="osk"> On-screen keyboard (for a touchscreen or a mouse, with no keyboard plugged in)</label></div>
+    <div class="btns"><span class="msg" id="conmsg"></span><button id="consave">SAVE</button></div>
+  </div>
+
+  <div class="card" id="adsb">
+    <h2>ADS-B RADAR</h2>
+    <div class="row">
+      <div><label>Source at start</label><select id="a-source">
+        <option value="auto">AUTO (first that answers)</option><option value="local">LOCAL receiver</option>
+        <option value="lan">BUNKER / network feed</option><option value="online">ONLINE (adsb.fi / adsb.lol)</option></select></div>
+      <div class="narrow"><label>Range</label><select id="a-range"></select></div>
+    </div>
+    <label>Online: adsb.fi, or adsb.lol when adsb.fi isn't answering (needs internet, no account)</label>
+    <label class="choice"><input type="checkbox" id="a-online"> Use the online feeds</label>
+    <label class="choice"><input type="checkbox" id="a-auto"> Fall back to it on AUTO</label>
+    <div class="row"><div><label>Radius around this location (nm, 10-250)</label><input type="text" id="a-radius" inputmode="numeric"></div></div>
+    <label>Local receiver</label>
+    <label class="choice"><input type="checkbox" id="a-shared"> LOCAL starts the receiver on this machine's SDR</label>
+    <label>Network feeds (one address per line: a dump1090/readsb aircraft.json, or a bunker dashboard)</label>
+    <textarea id="a-lan" spellcheck="false" placeholder="http://192.168.1.50:8089/api/aircraft/live"></textarea>
+    <div class="srcst" id="a-status"></div>
+    <div class="help" id="a-help">With one SDR, LOCAL borrows it while the radio is off; with a second SDR plugged in, ADS-B runs on that one beside the radio. The radar centres on the location set above.</div>
+    <div class="btns"><span class="msg" id="amsg"></span><button class="plain" id="atest">TEST</button><button id="asave">SAVE</button></div>
+  </div>
+
+  <div class="card" id="updates">
+    <h2>PROGRAM UPDATES</h2>
+    <div class="lcd" id="upnow">--</div>
+    <div class="help" id="uphelp">New versions come from GitHub. Your settings, presets and passwords stay as they are.</div>
+    <div class="uplog" id="uplog" hidden></div>
+    <div class="btns"><span class="msg" id="upmsg"></span><button class="plain" id="upcheck">CHECK FOR UPDATES</button><button id="uprun" disabled>UPDATE</button></div>
+  </div>
+
+  <div class="card wide" id="sources">
+    <h2>STATUS BOARD SOURCES</h2>
+    <div class="help" style="margin:0 0 6px">Each tile on the status board takes its data from a source of your own. Pick it, fill in what it asks for, and save; passwords and keys stay on this machine and are not shown again (leave them blank to keep the saved one).</div>
+    <div class="sources" id="srclist"></div>
+  </div>
+
+</div></div>
+<div class="overlay" id="locwin" hidden></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const NAMES = { system: "HEADER · SYSTEM STATUS", power: "POWER", weather: "WEATHER", calendar: "CALENDAR",
+  meshtastic: "MESHTASTIC MESSAGES", water: "WATER" };
+const ORDER = ["power", "weather", "calendar", "meshtastic", "water", "system"];
+function say(el, text, kind = "") { el.textContent = text; el.className = "msg " + kind; }
+async function getJSON(url) { return (await fetch(url, { cache: "no-store" })).json(); }
+async function postJSON(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return r.json();
+}
+
+/* ---------- radio receiver ---------- */
+function srcPicked() { const r = document.querySelector('input[name="src"]:checked'); return r ? r.value : "local"; }
+function srcUi() { const net = srcPicked() === "network"; $("host").disabled = $("port").disabled = !net; $("sdrtest").disabled = !net; }
+for (const r of document.querySelectorAll('input[name="src"]')) r.onchange = srcUi;
+async function loadSdr() {
+  const d = await getJSON("/sdr");
+  document.querySelector(`input[name="src"][value="${d.source}"]`).checked = true;
+  $("host").value = d.host; $("port").value = d.port || 1234; srcUi();
+}
+$("sdrtest").onclick = async () => {
+  say($("sdrmsg"), "connecting…");
+  const d = await postJSON("/sdr/test", { host: $("host").value, port: $("port").value });
+  say($("sdrmsg"), d.ok ? `found it: ${d.tuner} tuner, ${d.gains} gain steps` : d.error, d.ok ? "ok" : "err");
+};
+$("sdrsave").onclick = async () => {
+  say($("sdrmsg"), "saving…");
+  const d = await postJSON("/sdr", { source: srcPicked(), host: $("host").value, port: $("port").value });
+  say($("sdrmsg"), d.ok ? (d.restarted ? "saved; the radio is restarting on it" : "saved; used when the radio is turned on") : d.error,
+    d.ok ? "ok" : "err");
+};
+
+/* ---------- location ---------- */
+const SOURCES = { detected: "found from the internet connection", search: "picked from a search", manual: "entered by hand", default: "default" };
+async function loadLoc() {
+  const l = await getJSON("/location");
+  $("loc").innerHTML = l.set ? `${esc(l.name)}<small>${Number(l.lat).toFixed(4)}, ${Number(l.lon).toFixed(4)} · ` +
+    `${esc(SOURCES[l.source] || l.source)}${l.timezone ? " · " + esc(l.timezone) : ""}</small>` : "NOT SET";
+}
+$("locchange").onclick = () => { $("locwin").innerHTML = `<iframe src="/location/page" title="Location"></iframe>`; $("locwin").hidden = false; };
+addEventListener("message", e => {
+  if (e.data === "location-close") { $("locwin").hidden = true; $("locwin").innerHTML = ""; loadLoc(); }
+  if (e.data === "location-saved") loadLoc();
+});
+
+/* ---------- console ---------- */
+async function loadConsole(settings) {
+  $("title").value = settings.title || "";
+  const l = await getJSON("/layout");
+  $("p-adsb").checked = l.panels.includes("/adsb"); $("p-status").checked = l.panels.includes("/status");
+}
+$("consave").onclick = async () => {
+  const panels = [$("p-adsb").checked && "/adsb", $("p-status").checked && "/status"].filter(Boolean);
+  const a = await postJSON("/status/settings", { title: $("title").value });
+  const b = await postJSON("/layout", { panels });
+  const ok = a.ok && b.ok;
+  say($("conmsg"), ok ? "saved (the console shows the new displays when it reopens)" : (b.error || a.error || "not saved"), ok ? "ok" : "err");
+  if (ok && parent !== window) parent.postMessage("layout-changed", "*");
+};
+
+/* ---------- status sources ---------- */
+function fieldHtml(sec, p, f) {
+  const id = `f-${sec}-${p}-${f.key}`;
+  let input;
+  if (f.kind === "select") input = `<select id="${id}" data-k="${f.key}">` +
+    f.options.map(o => `<option${o === f.value ? " selected" : ""}>${esc(o)}</option>`).join("") + `</select>`;
+  else if (f.kind === "list") input = `<textarea id="${id}" data-k="${f.key}" spellcheck="false">${esc(f.value)}</textarea>`;
+  else input = `<input id="${id}" data-k="${f.key}" type="${f.kind === "secret" ? "password" : "text"}" value="${esc(f.value)}"` +
+    ` autocomplete="off" spellcheck="false"${f.kind === "secret" && f.set ? ' placeholder="saved (leave blank to keep)"' : ""}>`;
+  return `<label for="${id}">${esc(f.label)}</label>${input}`;
+}
+function renderSource(box, sec, info) {
+  const pick = box.querySelector("select.prov").value;
+  const p = info.providers[pick];
+  box.querySelector(".fields").innerHTML = p
+    ? p.fields.map(f => fieldHtml(sec, pick, f)).join("") + (p.note ? `<div class="help">${esc(p.note)}</div>` : "") +
+      (p.help ? `<div class="help">${esc(p.help)}</div>` : "")
+    : "";
+}
+function renderSources(settings) {
+  const list = $("srclist");
+  list.innerHTML = "";
+  for (const sec of ORDER) {
+    const info = settings.sections[sec];
+    if (!info) continue;
+    const ids = Object.keys(info.providers);
+    const current = ids.includes(info.default) ? info.default : "";
+    const box = document.createElement("div");
+    box.className = "src";
+    box.innerHTML = `<h3>${NAMES[sec]}</h3><label>Source</label><select class="prov">` +
+      (current ? "" : `<option value="">— not set up —</option>`) +
+      ids.map(p => `<option value="${p}"${p === current ? " selected" : ""}>${esc(info.providers[p].label)}</option>`).join("") +
+      `</select><div class="fields"></div><div class="btns"><span class="msg"></span><button>SAVE &amp; USE</button></div>`;
+    list.append(box);
+    const sel = box.querySelector("select.prov");
+    sel.onchange = () => renderSource(box, sec, info);
+    renderSource(box, sec, info);
+    box.querySelector("button").onclick = async () => {
+      const msg = box.querySelector(".msg"), p = sel.value;
+      if (!p) return say(msg, "pick a source first", "err");
+      const fields = {};
+      for (const el of box.querySelectorAll(".fields [data-k]")) fields[el.dataset.k] = el.value;
+      const d = await postJSON("/status/settings", { section: sec, provider: p, fields, use: true });
+      if (!d.ok) return say(msg, d.error || "not saved", "err");
+      try { localStorage.setItem("status." + sec, JSON.stringify(p)); } catch (e) {}   // the board on this screen follows
+      say(msg, "saved", "ok");
+      for (const el of box.querySelectorAll('.fields input[type="password"]')) { el.value = ""; el.placeholder = "saved (leave blank to keep)"; }
+    };
+  }
+}
+
+/* ---------- ADS-B radar (adsb.json) ---------- */
+const SRCNAME = { local: "LOCAL", lan: "NETWORK", online: "ONLINE" };
+async function loadAdsb(keep) {
+  say($("amsg"), "trying each source…");
+  $("atest").disabled = true;
+  try {
+    const a = await getJSON("/adsb/settings");
+    if (!keep) {
+      $("a-source").value = a.source;
+      $("a-range").innerHTML = a.ranges.map(r => `<option value="${r}">${r} nm</option>`).join("");
+      $("a-range").value = a.range_nm;
+      $("a-online").checked = a.online_enabled; $("a-auto").checked = a.online_auto;
+      $("a-radius").value = a.radius_nm; $("a-shared").checked = a.shared; $("a-lan").value = a.lan;
+    }
+    const rows = Object.entries(a.sources).map(([n, v]) => {
+      const st = !v.enabled ? ["", "off"] : v.ok ? ["ok", v.msg] : ["bad", v.msg || "down"];
+      return `<div><b>${SRCNAME[n] || n}</b><span class="${st[0]}">${esc(st[1])}</span>` +
+        (a.auto_pick === n ? ` <span class="pick">· AUTO uses this</span>` : "") + `</div>`;
+    });
+    rows.push(`<div><b>LOCATION</b><span class="${a.home ? "" : "bad"}">${a.home ? `${(+a.home.lat).toFixed(3)}, ${(+a.home.lon).toFixed(3)}` : "not set: the online source needs it (LOCATION above)"}</span></div>`);
+    rows.push(`<div><b>SDRS</b><span>${a.dongles} plugged in${a.adsb_running ? " · ADS-B receiver running" : ""}</span></div>`);
+    $("a-status").innerHTML = rows.join("");
+    say($("amsg"), a.auto_pick ? "" : "no source answering", a.auto_pick ? "" : "err");
+  } catch (e) { say($("amsg"), "console bridge not answering", "err"); }
+  finally { $("atest").disabled = false; }
+}
+$("atest").onclick = () => loadAdsb(true);
+$("asave").onclick = async () => {
+  const body = { source: $("a-source").value, range_nm: +$("a-range").value, radius_nm: $("a-radius").value,
+    online_enabled: $("a-online").checked, online_auto: $("a-auto").checked, shared: $("a-shared").checked, lan: $("a-lan").value };
+  try {
+    const r = await postJSON("/adsb/settings", body);
+    if (!r.ok) return say($("amsg"), r.error || "not saved", "err");
+    say($("amsg"), "saved", "ok");
+    setTimeout(() => loadAdsb(true), 400);
+  } catch (e) { say($("amsg"), e.message, "err"); }
+};
+
+/* ---------- program updates (install.sh / update.sh from GitHub) ---------- */
+function ver(c) { return c ? `${c.hash} · ${c.date}` : "--"; }
+async function upCheck() {
+  $("upcheck").disabled = true; $("uprun").disabled = true; say($("upmsg"), "asking GitHub…");
+  try {
+    const d = await getJSON("/update/check");
+    $("upnow").innerHTML = `INSTALLED ${esc(ver(d.current))}<small>${esc(d.current ? d.current.subject : "")}</small>`;
+    if (!d.ok) { say($("upmsg"), d.error, "err"); return; }
+    if (d.dev) {
+      say($("upmsg"), d.ahead ? `development machine: ${d.ahead} change(s) not pushed yet` : "development machine: up to date with GitHub", "ok");
+      $("uplog").hidden = true; return;
+    }
+    if (!d.behind) { say($("upmsg"), "up to date", "ok"); $("uplog").hidden = true; return; }
+    say($("upmsg"), `${d.behind} update${d.behind > 1 ? "s" : ""} ready (${ver(d.latest)})`, "ok");
+    $("uplog").textContent = d.changes.join("\n"); $("uplog").hidden = false;
+    $("uprun").disabled = false;
+  } catch (e) { say($("upmsg"), "console bridge not answering", "err"); }
+  finally { $("upcheck").disabled = false; }
+}
+async function upRun() {
+  $("uprun").disabled = $("upcheck").disabled = true; say($("upmsg"), "updating…");
+  try {
+    const r = await postJSON("/update/run", {});
+    if (!r.ok) { say($("upmsg"), r.error, "err"); $("upcheck").disabled = false; return; }
+  } catch (e) { say($("upmsg"), e.message, "err"); $("upcheck").disabled = false; return; }
+  $("uplog").hidden = false;
+  let misses = 0;
+  const follow = async () => {
+    try {
+      const st = await getJSON("/update/status");   // the console restarts during an update: misses are expected
+      misses = 0;
+      $("uplog").textContent = st.log; $("uplog").scrollTop = 1e9;
+      if (st.running || st.exit === null) return setTimeout(follow, 1500);
+      $("upnow").innerHTML = `INSTALLED ${esc(ver(st.current))}<small>${esc(st.current ? st.current.subject : "")}</small>`;
+      if (st.exit === 0) { say($("upmsg"), "updated: reloading…", "ok"); setTimeout(() => location.reload(), 2500); }
+      else if (st.needs_root) say($("upmsg"), "updated; one more step needs the password: run  bash ~/bunker-radio/install.sh  in a terminal", "err");
+      else say($("upmsg"), `update stopped (code ${st.exit}): see the log`, "err");
+      $("upcheck").disabled = false;
+    } catch (e) {
+      if (++misses < 60) setTimeout(follow, 2000); else { say($("upmsg"), "console did not come back", "err"); $("upcheck").disabled = false; }
+    }
+  };
+  setTimeout(follow, 1500);
+}
+
+/* ---------- network (network.py through /network) ---------- */
+let net = {devices: []}, nets = [], netSel = null, netPoll = null;
+const CONN = {full: "internet OK", limited: "no internet (local network only)", portal: "sign-in page needed", none: "not connected", unknown: ""};
+function bars(sig) { const n = sig >= 75 ? 4 : sig >= 50 ? 3 : sig >= 25 ? 2 : 1;
+  return `<span class="bars">${[6, 9, 12, 14].map((h, i) => `<i class="${i < n ? "f" : ""}" style="height:${h}px"></i>`).join("")}</span>`; }
+async function loadNet() {
+  try { net = await getJSON("/network"); } catch (e) { $("netnow").textContent = "console bridge not answering"; return; }
+  if (net.error) { $("netnow").textContent = net.error; return; }
+  if (net.managed) {      // a Mac or a PC: the system's own settings run the network
+    $("network").hidden = true; document.querySelector('.nav a[href="#network"]').hidden = true; return; }
+  const hs = net.hotspot || {};
+  $("hson").checked = !!hs.enabled;
+  if (document.activeElement !== $("hspw")) $("hspw").value = hs.password || "";
+  $("hsinfo").innerHTML = `${hs.active ? "ON · " : ""}WI-FI ${esc(hs.ssid || "")}<small>password ${esc(hs.password || "")} · then open http://${esc(hs.address || "10.42.0.1")}:8092/settings</small>`;
+  if (hs.active) {
+    $("netnow").innerHTML = `SETUP HOTSPOT ON · ${esc(hs.ssid)}<small>no network yet: pick one below (the list is from just before the hotspot opened)</small>`;
+  }
+  const up = net.devices.filter(d => d.state === "connected" && !d.hotspot);
+  if (!hs.active) $("netnow").innerHTML = up.length ? up.map(d => `${d.type === "wifi" ? "WI-FI " + esc(d.ssid || d.connection) + (d.signal ? ` ${d.signal}%` : "") : "WIRED"}` +
+      ` · ${esc(d.ip || "no address yet")}`).join("<br>") + `<small>${esc(CONN[net.connectivity] ?? net.connectivity)}</small>`
+    : `NOT CONNECTED<small>pick a Wi-Fi network below, or plug in a network cable</small>`;
+  $("wiredrows").innerHTML = net.devices.filter(d => d.type === "ethernet").map(d => {
+    const st = d.state === "connected" ? `connected · ${esc(d.ip || "")}` : d.state === "unavailable" ? "no cable plugged in" : d.state;
+    return `<div class="wired"><b style="font-size:12px;letter-spacing:1px">WIRED</b><span>${esc(d.device)} · ${st}</span>` +
+      (d.state === "unavailable" ? "" : `<button class="plain" data-dev="${esc(d.device)}" data-op="${d.state === "connected" ? "down" : "up"}">${d.state === "connected" ? "DISCONNECT" : "CONNECT"}</button>`) + `</div>`;
+  }).join("") || `<div class="wired"><span>no wired network port</span></div>`;
+  for (const b of $("wiredrows").querySelectorAll("button")) b.onclick = () => netAct({op: b.dataset.op, device: b.dataset.dev});
+  $("wifionoff").textContent = net.wifi_on ? "WI-FI OFF" : "WI-FI ON";
+  $("wifionoff").hidden = net.wifi_on === null || !net.devices.some(d => d.type === "wifi");
+  const j = net.job;
+  if (j && j.state === "running") { say($("netmsg"), `${j.op === "connect" ? "connecting to " + j.target : j.op === "up" ? "connecting " + j.target : "disconnecting " + j.target}…`); watchNet(); }
+  else if (j && netPoll) {
+    clearTimeout(netPoll); netPoll = null;
+    say($("netmsg"), j.state === "ok" ? `${j.op === "down" ? "disconnected" : "connected"}: ${j.target}` : `${j.target}: ${j.error}`, j.state === "ok" ? "ok" : "err");
+    if (j.state === "ok") { $("netpw").value = ""; netScan(true); }
+  }
+}
+function watchNet() { clearTimeout(netPoll); netPoll = setTimeout(loadNet, 2000); }
+async function netScan(quiet) {
+  $("netscan").disabled = true; if (!quiet) say($("netmsg"), "looking for Wi-Fi networks…");
+  try {
+    const d = await getJSON("/network/wifi");
+    if (d.error) { say($("netmsg"), d.error, "err"); return; }
+    nets = d.networks || [];
+    if (!quiet) say($("netmsg"), nets.length ? "" : "no Wi-Fi networks found");
+    drawNets();
+  } catch (e) { if (!quiet) say($("netmsg"), "console bridge not answering", "err"); }
+  finally { $("netscan").disabled = false; }
+}
+function drawNets() {
+  $("netlist").innerHTML = nets.map((n, i) => `<div class="net ${netSel && netSel.ssid === n.ssid ? "sel" : ""}" data-i="${i}">${bars(n.signal)}` +
+    `<span class="n">${esc(n.ssid)}</span>${n.in_use ? `<span class="on">CONNECTED</span>` : n.saved ? `<span class="s">saved</span>` : ""}` +
+    `<span class="s">${n.secure ? "🔒" : "open"}</span></div>`).join("") || `<div class="net"><span class="s">none in range</span></div>`;
+  for (const row of $("netlist").querySelectorAll(".net[data-i]")) row.onclick = () => pickNet(nets[+row.dataset.i]);
+}
+function pickNet(n) {
+  netSel = n; drawNets();
+  $("nethiddenrow").hidden = !n.hidden;
+  const needPw = n.hidden || (n.secure && !n.saved);
+  $("netpick").hidden = !(n.secure || n.hidden);
+  $("netpwlabel").textContent = needPw ? `Password for ${n.hidden ? "the network" : n.ssid}` : `New password for ${n.ssid} (leave blank to use the saved one)`;
+  $("netforget").hidden = !n.saved;
+  $("netgo").disabled = false; $("netgo").textContent = n.in_use ? "RECONNECT" : "CONNECT";
+  say($("netmsg"), "");
+  if (needPw) $("netpw").focus();
+}
+async function netAct(req) {
+  try {
+    const d = await postJSON("/network", req);
+    if (!d.ok) { say($("netmsg"), d.error, "err"); return false; }
+    if (d.pending) { say($("netmsg"), "working…"); netPoll = 1; watchNet(); }
+    return true;
+  } catch (e) { say($("netmsg"), "lost the bunker: if it changed network, reach it on the new one", "err"); return false; }
+}
+$("netscan").onclick = () => netScan(false);
+$("netshow").onclick = () => { const p = $("netpw"); p.type = p.type === "password" ? "text" : "password"; $("netshow").textContent = p.type === "password" ? "SHOW" : "HIDE"; };
+$("netother").onclick = () => pickNet({ssid: "", hidden: true, secure: true});
+$("netgo").onclick = () => {
+  if (!netSel) return;
+  const ssid = netSel.hidden ? $("netssid").value.trim() : netSel.ssid, pw = $("netpw").value;
+  if (!ssid) { say($("netmsg"), "type the network's name", "err"); return; }
+  if (netSel.secure && !netSel.saved && !netSel.hidden && !pw) { say($("netmsg"), "type the password", "err"); $("netpw").focus(); return; }
+  netAct({op: "connect", ssid, password: pw, hidden: !!netSel.hidden});
+};
+$("netforget").onclick = async () => {
+  if (!netSel || !confirm(`Forget the saved Wi-Fi network ${netSel.ssid}?`)) return;
+  if (await netAct({op: "forget", ssid: netSel.ssid})) { say($("netmsg"), "forgotten", "ok"); netSel = null; $("netpick").hidden = true; $("netforget").hidden = true; netScan(true); }
+};
+$("hson").onchange = async () => { if (await netAct({op: "hotspot", enabled: $("hson").checked})) { say($("netmsg"), $("hson").checked ? "setup hotspot on" : "setup hotspot off", "ok"); loadNet(); } };
+$("hssave").onclick = async () => {
+  const pw = $("hspw").value;
+  if (pw.length < 8 || pw.length > 63) { say($("netmsg"), "the hotspot password is 8 to 63 characters", "err"); return; }
+  if (await netAct({op: "hotspot", password: pw})) { say($("netmsg"), "hotspot password saved", "ok"); loadNet(); }
+};
+$("wifionoff").onclick = async () => { if (await netAct({op: "wifi", on: !net.wifi_on})) setTimeout(loadNet, 1500); };
+$("netpw").addEventListener("keydown", e => { if (e.key === "Enter") $("netgo").click(); });
+/* on-screen keyboard (osk.js): only offered on this machine's own screen */
+if (["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname)) {
+  $("oskrow").hidden = false;
+  const desk = /Mac|Win/.test(navigator.platform || "") && navigator.maxTouchPoints < 2;     // as osk.js
+  const v = localStorage.getItem("bunker.osk");
+  $("osk").checked = v ? v !== "off" : !desk;
+  $("osk").onchange = () => localStorage.setItem("bunker.osk", $("osk").checked ? "on" : "off");
+}
+$("upcheck").onclick = upCheck;
+$("uprun").onclick = upRun;
+
+async function load() {
+  upCheck(); loadNet(); netScan(true);
+  const settings = await getJSON("/status/settings");
+  await Promise.all([loadSdr(), loadLoc(), loadConsole(settings), loadAdsb()]);
+  renderSources(settings);
+  if (location.hash) { const el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }
+}
+$("close").onclick = () => { if (parent !== window) parent.postMessage("settings-close", "*"); else history.back(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("locwin").hidden) $("close").click(); });
+document.addEventListener("contextmenu", e => e.preventDefault());
+load();
+</script>
+<script src="/osk.js"></script>
+</body>
+</html>

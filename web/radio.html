@@ -1,0 +1,1276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bunker Radio</title>
+<style>
+  /* Drawn for 1920x360 (the lower third of 1920x1080) and scaled to fit. */
+  :root {
+    --body: #3a3f2f; --body-hi: #4b513d; --body-lo: #262a1e; --rim: #1a1c15;
+    --silk: #d8dcc4; --silk-dim: #9aa085;
+    --key: #1e201a; --key-hi: #34372d; --key-lo: #121310;
+    --lcd: #0a160a; --lcd-glass: #0e1f0e; --phos: #8dff6e; --phos-dim: #3f8a32; --ghost: #13301a;
+    --amber: #ffb000; --red: #ff4b3a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #101109; overflow: hidden;
+    font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; user-select: none; -webkit-user-select: none; }
+  #stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .face { width: 1920px; height: 360px; flex: none; transform-origin: center center; position: relative;
+    padding: 14px 22px; display: flex; gap: 14px; border-radius: 22px;
+    background:
+      repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 2px, transparent 2px 5px),
+      linear-gradient(180deg, var(--body-hi), var(--body) 18%, var(--body) 80%, var(--body-lo));
+    box-shadow: inset 0 2px 0 rgba(255,255,255,.12), inset 0 -3px 0 rgba(0,0,0,.45), 0 0 0 3px var(--rim); }
+  .screw { position: absolute; width: 14px; height: 14px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #8b8f7c, #3a3c33 70%); box-shadow: 0 1px 1px rgba(0,0,0,.6); }
+  .screw::after { content: ""; position: absolute; left: 2px; right: 2px; top: 6px; height: 2px; background: #22241d; transform: rotate(35deg); }
+  .silk { color: var(--silk); font-size: 13px; letter-spacing: 2px; text-transform: uppercase; text-align: center; }
+  .silk.small { font-size: 11px; color: var(--silk-dim); }
+  .col { display: flex; flex-direction: column; justify-content: space-between; align-items: center; }
+
+  /* ---- knobs ---- */
+  .knob-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; position: relative; }
+  .knob { border-radius: 50%; position: relative; cursor: grab; touch-action: none;
+    background: repeating-conic-gradient(from 0deg, #1a1b16 0 6deg, #2a2c24 6deg 12deg);
+    box-shadow: 0 6px 10px rgba(0,0,0,.55), inset 0 0 0 4px #15160f, 0 0 0 2px #0d0e0a; }
+  .knob .cap { position: absolute; inset: 18%; border-radius: 50%;
+    background: radial-gradient(circle at 38% 32%, #4a4d41, #1d1f19 72%); box-shadow: inset 0 2px 2px rgba(255,255,255,.12); }
+  .knob .ptr { position: absolute; left: 50%; top: 6%; width: 6px; height: 26%; margin-left: -3px; border-radius: 3px;
+    background: var(--silk); transform-origin: 50% 170%; }
+  .knob.big .ptr { height: 18%; transform-origin: 50% 245%; }
+  .knob:active { cursor: grabbing; }
+  .scale { position: absolute; inset: -14px; border-radius: 50%; pointer-events: none; }
+  .scale span { position: absolute; left: 50%; top: 0; width: 2px; height: 8px; margin-left: -1px; background: var(--silk-dim); transform-origin: 50% calc(50% + var(--r)); }
+
+  /* ---- keys ---- */
+  .key { appearance: none; border: 0; border-radius: 9px; cursor: pointer; touch-action: none;
+    background: linear-gradient(180deg, var(--key-hi), var(--key) 45%, var(--key-lo));
+    box-shadow: 0 4px 0 #0a0b08, 0 5px 6px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.1);
+    color: var(--silk); font: 700 16px/1.05 "DejaVu Sans Mono", monospace; letter-spacing: 1px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0 4px; }
+  .key small { font-size: 10px; color: var(--silk-dim); letter-spacing: 1.5px; font-weight: 400; }
+  .key:active, .key.pressed { transform: translateY(3px); box-shadow: 0 1px 0 #0a0b08, 0 1px 2px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.06); }
+  .key.on { color: #111; background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  .key.on small { color: #3a2a00; }
+  .key.warn { color: #ffb4aa; }
+  .key .led { width: 8px; height: 8px; border-radius: 50%; background: #2a2c24; box-shadow: inset 0 1px 1px rgba(0,0,0,.6); }
+  .key .led.lit { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+
+  /* ---- LCD ---- */
+  .lcd-col { width: 760px; display: flex; flex-direction: column; gap: 10px; }
+  .bezel { flex: 1; border-radius: 12px; padding: 9px; background: linear-gradient(180deg, #14150f, #24261d);
+    box-shadow: inset 0 3px 6px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.1); }
+  .lcd { position: relative; height: 100%; border-radius: 6px; overflow: hidden; color: var(--phos);
+    background: radial-gradient(ellipse at 50% 30%, var(--lcd-glass), var(--lcd) 75%);
+    box-shadow: inset 0 0 22px rgba(0,0,0,.9); padding: 7px 12px; display: flex; flex-direction: column; gap: 4px;
+    text-shadow: 0 0 6px rgba(141,255,110,.45); }
+  .lcd::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px); }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 16px; white-space: nowrap; }
+  .tag { padding: 0 7px; border: 1px solid var(--phos-dim); border-radius: 3px; font-size: 14px; line-height: 20px; }
+  .tag.inv { background: var(--phos); color: var(--lcd); text-shadow: none; }
+  .tag.amber { color: var(--amber); border-color: var(--amber); text-shadow: 0 0 6px rgba(255,176,0,.5); }
+  .tag.red { color: var(--red); border-color: var(--red); }
+  .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .dim { color: var(--phos-dim); text-shadow: none; }
+  .freq { display: flex; align-items: flex-end; gap: 0; height: 78px; }
+  .freq svg { height: 74px; }
+  .freq .unit { font-size: 18px; margin: 0 0 6px 10px; }
+  .label { font-size: 22px; height: 26px; }
+  .meter { position: relative; height: 16px; border: 1px solid var(--phos-dim); }
+  .meter .bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0;
+    background: repeating-linear-gradient(90deg, var(--phos) 0 7px, transparent 7px 9px); transition: width .12s; }
+  .meter .sq { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+  .ticks { position: relative; height: 12px; font-size: 10px; }
+  .ticks span { position: absolute; transform: translateX(-50%); }
+  .scope { position: relative; flex: 1; min-height: 40px; border-bottom: 1px solid var(--phos-dim); }
+  .scope canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .entry-blink { animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+
+  /* presets panel, over the LCD */
+  .panel { position: absolute; inset: 0; background: var(--lcd); display: none; flex-direction: column; padding: 8px 10px; gap: 6px; z-index: 2; }
+  .panel.open { display: flex; }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: none; }
+  .tabs::-webkit-scrollbar, .grid::-webkit-scrollbar { display: none; }
+  .tab, .cell { border: 1px solid var(--phos-dim); background: transparent; color: var(--phos); font: 14px "DejaVu Sans Mono", monospace;
+    border-radius: 3px; padding: 4px 8px; white-space: nowrap; cursor: pointer; text-shadow: inherit; }
+  .tab.sel { background: var(--phos); color: var(--lcd); text-shadow: none; }
+  .grid { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: 38px; gap: 5px; align-content: start; }
+  .tabrow { display: flex; gap: 6px; flex: none; align-items: center; }
+  .tabrow .tabs { flex: 1; min-width: 0; }
+  .tabrow .arrow { display: none; flex: none; padding: 4px 7px; }
+  .tabrow.over .arrow { display: block; }
+  .pager { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+  .pager .tab { padding: 3px 9px; }
+  .pager .tab:disabled { opacity: .3; cursor: default; }
+  .pager .tab.drop { background: var(--amber); color: #000; }
+  .cell { text-align: left; overflow: hidden; padding: 3px 6px; line-height: 1.15; }
+  .cell b { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+  .cell i { font-style: normal; color: var(--amber); font-size: 12px; }
+  .cell.here { border-color: var(--amber); }
+  .cell.skip b::before { content: "⊘ "; color: var(--phos-dim); }
+  .cell.skip { border-style: dashed; }
+  .cell.skip i::after { content: " · NO SCAN"; color: var(--phos-dim); }
+  .editor .check { cursor: pointer; }
+  .editor .check input { width: 18px; height: 18px; accent-color: var(--amber); margin: 0; }
+  .cell.drag { opacity: .35; }
+  .cell.drop-before { box-shadow: -4px 0 0 var(--amber); }
+  .cell.drop-after { box-shadow: 4px 0 0 var(--amber); }
+  .tab.custom::after { content: "*"; color: var(--amber); margin-left: 2px; }
+  .panel .hint { font-size: 11px; }
+
+  /* right-click menu (presets, groups, BW) */
+  .menu { position: absolute; z-index: 20; min-width: 190px; display: none; flex-direction: column;
+    background: #0b170b; border: 1px solid var(--phos-dim); border-radius: 4px; padding: 4px;
+    box-shadow: 0 8px 22px rgba(0,0,0,.7); color: var(--phos); font: 14px "DejaVu Sans Mono", monospace; }
+  .menu.open { display: flex; }
+  .menu .mh { color: var(--amber); font-size: 12px; padding: 3px 8px 5px; border-bottom: 1px solid var(--ghost); margin-bottom: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
+  .menu button { all: unset; padding: 6px 10px; cursor: pointer; border-radius: 3px; white-space: nowrap; }
+  .menu button:hover { background: var(--phos); color: var(--lcd); }
+  .menu button.sel { color: var(--amber); }
+  .menu button.danger { color: var(--red); }
+  .menu button.danger:hover { background: var(--red); color: #000; }
+  .menu .sep { height: 1px; background: var(--ghost); margin: 3px 0; }
+  .menu.cols { display: none; }
+  .menu.cols.open { display: grid; grid-template-columns: repeat(2, minmax(150px, auto)); column-gap: 4px; }
+  .menu.cols .mh { grid-column: 1 / -1; }
+  .menu button small { color: var(--phos-dim); font-size: 11px; margin-left: 8px; }
+  .menu button:hover small { color: var(--lcd); }
+  .tag.pick { cursor: pointer; }
+  .tag.pick::after { content: " ▾"; font-size: 11px; }
+  .tag.pick:hover { box-shadow: 0 0 0 1px var(--amber); }
+
+  /* help tips (the TIPS switch) */
+  /* TIPS: on the panel under the brand strip, clear of the display and its preset arrows */
+  .tipskey { position: absolute; left: 13px; bottom: 26px; width: 32px; height: 32px; border-radius: 50%; padding: 0;
+    border: 1px solid #3a3d31; background: linear-gradient(180deg, #2c2e25, #191a14); color: var(--silk-dim); cursor: pointer;
+    font: 700 16px "DejaVu Sans Mono", monospace; box-shadow: 0 2px 3px rgba(0,0,0,.6); }
+  .tipskey:hover { color: var(--silk); }
+  .tipskey.on { color: #111; background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); border-color: var(--amber); }
+  .tip { position: absolute; z-index: 30; max-width: 340px; display: none; pointer-events: none;
+    background: #f2e6b8; color: #1c1a10; border: 1px solid #8a7a3c; border-radius: 4px; padding: 7px 10px;
+    font: 13px/1.35 "DejaVu Sans", sans-serif; box-shadow: 0 6px 16px rgba(0,0,0,.6); text-shadow: none; letter-spacing: 0; }
+  .tip b { display: block; font-family: "DejaVu Sans Mono", monospace; font-size: 12px; letter-spacing: 1px; margin-bottom: 2px; }
+  .tip.show { display: block; }
+
+  /* preset editor, over the presets panel */
+  .editor { position: absolute; inset: 0; z-index: 4; background: var(--lcd); display: none; flex-direction: column;
+    gap: 7px; padding: 10px 14px; }
+  .editor.open { display: flex; }
+  .editor h3 { margin: 0; font: 400 15px "DejaVu Sans Mono", monospace; color: var(--amber); letter-spacing: 2px; }
+  .editor label { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+  .editor label > span:first-child { width: 64px; color: var(--phos-dim); text-shadow: none; }
+  .editor input, .editor select { background: #061006; color: var(--phos); border: 1px solid var(--phos-dim); border-radius: 3px;
+    font: 16px "DejaVu Sans Mono", monospace; padding: 3px 7px; outline: none; }
+  .editor input:focus, .editor select:focus { border-color: var(--amber); }
+  .editor .modes { display: flex; gap: 5px; }
+  .editor .err { color: var(--red); font-size: 13px; min-height: 16px; }
+  .editor .tab.go { background: var(--phos); color: var(--lcd); text-shadow: none; }
+  .editor { overflow-y: auto; }
+  .editor > .row:last-child { position: sticky; bottom: -10px; background: var(--lcd); padding: 6px 0 8px; margin-top: auto; }
+  .editor .sub { width: auto !important; margin-left: 8px; }
+  .editor .note { font-size: 12px; color: var(--phos-dim); text-shadow: none; }
+  /* DMR messages, over the display like the presets panel */
+  .tag.msg { cursor: pointer; }
+  .tag.msg.new { background: var(--amber); color: var(--lcd); text-shadow: none; animation: blink 1.2s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .55; } }
+  #msgList { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+  #msgList .m { border-left: 2px solid var(--phos-dim); padding-left: 9px; }
+  #msgList .m.me { border-left-color: var(--amber); }
+  #msgList .h { display: flex; gap: 10px; font-size: 12px; color: var(--phos-dim); text-shadow: none; letter-spacing: 1px; }
+  #msgList .h b { color: var(--amber); font-weight: 400; }
+  #msgList .h .r { margin-left: auto; }
+  #msgList .t { font-size: 16px; line-height: 21px; word-break: break-word; }
+  #msgList .h .via { color: var(--lcd); background: var(--phos-dim); padding: 0 4px; border-radius: 2px; }
+  /* dual-band monitor (monitor.py on the second SDR), over the display like the others */
+  .tag.mon { cursor: pointer; color: var(--phos-dim); border-color: var(--phos-dim); text-shadow: none; }
+  .tag.mon.on { color: var(--phos); border-color: var(--phos); }
+  .tag.mon.active { background: var(--amber); border-color: var(--amber); color: var(--lcd); animation: blink 1.2s steps(2) infinite; }
+  .tag.mon.held { color: var(--amber); border-color: var(--amber); border-style: dashed; }
+  #monPanel .big { font-size: 24px; letter-spacing: 1px; }
+  #monPanel .row { gap: 8px; }
+  #monPanel select { background: var(--lcd); color: var(--phos); border: 1px solid var(--phos-dim); font: inherit; font-size: 14px; padding: 3px 6px; max-width: 520px; }
+  #monPanel .meter { flex: 1; height: 10px; }
+  #monPanel .tab.on { background: var(--phos); color: var(--lcd); text-shadow: none; }
+  #monLog { flex: 1; min-height: 0; overflow-y: auto; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+  #monLog .now { color: var(--amber); }
+  #monMsg { color: var(--amber); font-size: 13px; }
+
+  /* spectrum: click to tune */
+  .scope { cursor: crosshair; }
+  .scope .cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(216,220,196,.7); pointer-events: none; display: none; }
+  .scope .cursor span { position: absolute; top: 0; left: 4px; font-size: 11px; color: var(--silk); background: rgba(5,12,5,.8);
+    padding: 0 3px; white-space: nowrap; text-shadow: none; }
+  .scope .cursor.flip span { left: auto; right: 4px; }
+
+  /* power */
+  .cover .pwr { margin-top: 14px; font: 700 16px "DejaVu Sans Mono", monospace; letter-spacing: 3px; padding: 8px 22px;
+    color: #111; background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); border: 0; border-radius: 6px; cursor: pointer; display: none; }
+  .cover .pwr.show { display: block; }
+  .key.power { color: #9fffa0; }
+  .key.power.off { color: #ff8f84; }
+
+  /* link lost / remote */
+  .cover { position: absolute; inset: 0; z-index: 3; display: none; align-items: center; justify-content: center; flex-direction: column;
+    background: rgba(5,12,5,.86); color: var(--red); font-size: 30px; letter-spacing: 6px; text-shadow: 0 0 10px rgba(255,75,58,.6); }
+  .cover.show { display: flex; }
+  .cover small { font-size: 15px; letter-spacing: 2px; color: var(--amber); margin-top: 8px; }
+
+  .softkeys { display: grid; grid-template-columns: repeat(10, 1fr); gap: 8px; height: 54px; }
+  .softkeys .key { font-size: 15px; }
+  .fkeys { width: 300px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(4, 1fr); gap: 12px 12px; padding: 4px 0 6px; }
+  .tune-col { width: 250px; }
+  .tune-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; height: 54px; }
+  .keypad { width: 280px; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(5, 1fr); gap: 9px; padding: 4px 0 6px; }
+  .keypad .key { font-size: 22px; }
+  .keypad .ent { grid-column: span 2; }
+  .vol-col { width: 200px; }
+  .brand { writing-mode: vertical-rl; transform: rotate(180deg); color: var(--silk-dim); font-size: 12px; letter-spacing: 4px; align-self: center; }
+</style>
+</head>
+<body>
+<div id="stage">
+<div class="face" id="face">
+  <i class="screw" style="left:8px;top:8px"></i><i class="screw" style="right:8px;top:8px"></i>
+  <i class="screw" style="left:8px;bottom:8px"></i><i class="screw" style="right:8px;bottom:8px"></i>
+
+  <div class="brand">BUNKER · RX-1 · SDR</div>
+  <button class="tipskey" id="tipsBtn" aria-label="Tips">?</button>
+
+  <!-- volume and squelch -->
+  <div class="col vol-col">
+    <div class="knob-wrap">
+      <div class="silk">Volume</div>
+      <div class="knob" id="volKnob" style="width:112px;height:112px">
+        <div class="scale" id="volScale"></div><div class="cap"></div><div class="ptr" id="volPtr"></div>
+      </div>
+      <div class="silk small" id="volText">--</div>
+    </div>
+    <div class="knob-wrap">
+      <div class="silk">Squelch</div>
+      <div class="knob" id="sqKnob" style="width:88px;height:88px">
+        <div class="scale" id="sqScale"></div><div class="cap"></div><div class="ptr" id="sqPtr"></div>
+      </div>
+      <div class="silk small" id="sqText">--</div>
+    </div>
+  </div>
+
+  <!-- display -->
+  <div class="lcd-col">
+    <div class="bezel"><div class="lcd" id="lcd">
+      <div class="row">
+        <span class="tag inv pick" id="band">----</span>
+        <span class="tag" id="state">----</span>
+        <span class="tag amber pick" id="mode">---</span>
+        <span class="grow"></span>
+        <span class="tag mon" id="monTag" hidden title="Dual-band monitor on the second SDR">MON</span>
+        <span class="tag msg" id="msgTag" hidden title="DMR text messages">✉</span>
+        <span class="dim" id="group"></span>
+        <span class="tag" id="step">STEP</span>
+      </div>
+      <div class="freq" id="freqBox"><svg id="freq" viewBox="0 0 560 100"></svg><span class="unit" id="unit">MHz</span></div>
+      <div class="row label"><span class="grow" id="label">&nbsp;</span><span class="dim" id="level" style="font-size:15px">S0</span></div>
+      <div class="meter"><div class="bar" id="bar"></div><div class="sq" id="sqMark"></div></div>
+      <div class="ticks dim" id="ticks"></div>
+      <div class="scope" id="scopeBox"><canvas id="scope"></canvas><div class="cursor" id="cursor"><span id="cursorText"></span></div></div>
+      <div class="row dim" style="font-size:13px">
+        <span id="span">&nbsp;</span><span class="grow"></span><span id="status"></span>
+      </div>
+      <div class="panel" id="panel">
+        <div class="tabrow" id="tabrow"><button class="tab arrow" id="tPrev">◀</button><div class="tabs" id="tabs"></div><button class="tab arrow" id="tNext">▶</button></div>
+        <div class="grid" id="grid"></div>
+        <div class="row" style="gap:6px">
+          <button class="tab" id="pScan">SCAN ALL</button>
+          <button class="tab" id="pAdd">+ ADD HERE</button>
+          <button class="tab" id="pGroup">+ GROUP</button>
+          <span class="grow dim hint" id="pInfo">right-click: edit · drag: reorder</span>
+          <span class="pager" id="pager"><button class="tab" id="pPrev">◀</button>
+            <span id="pPage" class="dim">1/1</span><button class="tab" id="pNext">▶</button></span>
+          <button class="tab" id="pClose">CLOSE</button>
+        </div>
+        <div class="editor" id="editor">
+          <h3 id="edTitle">EDIT PRESET</h3>
+          <label><span>NAME</span><input id="edName" maxlength="24" style="width:330px" autocomplete="off" spellcheck="false"></label>
+          <label><span>FREQ</span><input id="edFreq" style="width:160px" inputmode="decimal" autocomplete="off"> <span class="dim">MHz</span>
+            <button class="tab" id="edHere" type="button">USE TUNED</button></label>
+          <label><span>MODE</span><span class="modes" id="edModes"></span></label>
+          <label><span>TONE</span><input id="edTone" style="width:120px" placeholder="none" autocomplete="off">
+            <span class="dim" style="font-size:12px">CTCSS Hz (100) or DCS (D023)</span></label>
+          <div id="edDmr" style="display:contents">
+            <label><span>COLOR</span><select id="edCc" style="width:90px"></select>
+              <span class="sub dim">SLOT</span><select id="edSlot" style="width:110px"><option value="0">BOTH</option><option value="1">1</option><option value="2">2</option></select>
+              <span class="sub dim">TG</span><input id="edTg" style="width:120px" inputmode="numeric" placeholder="any" autocomplete="off"></label>
+            <label><span>CRYPT</span><select id="edEnc" style="width:200px"><option value="">NONE</option><option value="bp">BASIC PRIVACY</option>
+                <option value="arc4">ARC4 (RC4)</option><option value="aes128">AES-128</option><option value="aes256">AES-256</option><option value="pc5">BAOFENG PC5</option></select>
+              <input id="edKey" type="password" style="width:260px" autocomplete="off" spellcheck="false">
+              <button class="tab" id="edKeyShow" type="button">SHOW</button></label>
+            <label><span>MY ID</span><input id="edMyId" style="width:140px" inputmode="numeric" placeholder="none" autocomplete="off">
+              <span class="note">your DMR ID: texts to it are marked ★ (one ID for this bunker)</span></label>
+          </div>
+          <label class="check" id="edSkipRow"><span>SCAN</span><input type="checkbox" id="edSkip">
+            <span>SKIP IN SCAN <span class="dim" style="font-size:12px">(always-on or noisy: weather, ATIS)</span></span></label>
+          <label><span>GROUP</span><select id="edGroup" style="width:240px"></select>
+            <input id="edNewGroup" maxlength="24" style="width:180px;display:none" placeholder="NEW GROUP NAME" autocomplete="off"></label>
+          <div class="row" style="gap:6px;margin-top:2px">
+            <button class="tab go" id="edSave" type="button">SAVE</button>
+            <button class="tab" id="edCancel" type="button">CANCEL</button>
+            <span class="grow err" id="edErr"></span>
+          </div>
+        </div>
+      </div>
+      <div class="panel" id="msgPanel">
+        <div class="row" style="gap:8px"><span class="amber" style="letter-spacing:2px">✉ DMR MESSAGES</span>
+          <span class="dim" id="msgMe" style="font-size:12px"></span><span class="grow"></span>
+          <button class="tab" id="msgClear">CLEAR</button><button class="tab" id="msgClose">CLOSE</button></div>
+        <div id="msgList"></div>
+      </div>
+      <div class="panel" id="monPanel">
+        <div class="row"><span class="amber" style="letter-spacing:2px">◉ DUAL-BAND MONITOR</span>
+          <span class="dim" style="font-size:12px">second SDR</span><span class="grow"></span>
+          <button class="tab" id="monOn">OFF</button><button class="tab" id="monAudio">AUDIO OFF</button>
+          <button class="tab" id="monClose">CLOSE</button></div>
+        <div class="row"><span class="big" id="monFreq">---</span><span class="tag amber" id="monMode">---</span>
+          <span id="monName" class="grow"></span><span class="tag" id="monState">---</span></div>
+        <div class="row"><div class="meter"><div class="bar" id="monBar"></div><div class="sq" id="monSq"></div></div>
+          <span class="dim" id="monLevel" style="font-size:13px;width:90px">S0</span>
+          <button class="tab" id="monSqDn">SQL −</button><span class="dim" id="monSqText" style="font-size:13px;width:54px;text-align:center">--</span><button class="tab" id="monSqUp">SQL +</button></div>
+        <div class="row"><button class="tab" id="monHere">MONITOR TUNED</button>
+          <select id="monPick"><option value="">— or pick a preset —</option></select>
+          <span class="grow" id="monMsg"></span></div>
+        <div id="monLog"></div>
+      </div>
+      <div class="cover" id="cover"><span id="coverText">NO RADIO LINK</span><small id="coverSub"></small>
+        <button class="pwr" id="coverPower">⏻ POWER ON</button>
+        <button class="pwr show" id="coverSetup" style="font-size:12px;padding:5px 14px;margin-top:8px">⚙ SETTINGS</button></div>
+    </div></div>
+    <div class="softkeys">
+      <button class="key" data-cmd="groups"><small>Preset</small>GROUPS</button>
+      <button class="key" data-cmd="fav"><small>Save</small>★ FAV</button>
+      <button class="key" data-cmd="scan" id="kScan"><small>Scan</small><span>SCAN</span><i class="led" id="ledScan"></i></button>
+      <button class="key" data-cmd="skip"><small>Scan</small>SKIP</button>
+      <button class="key warn" data-cmd="lockout"><small>Lock</small>OUT</button>
+      <button class="key" data-cmd="noise_filter" id="kNr"><small>Noise</small>FILTER<i class="led" id="ledNr"></i></button>
+      <button class="key" data-cmd="bw" id="kBw"><small>Filter</small><span id="bwText">BW</span></button>
+      <button class="key" data-cmd="mute" id="kMute"><small>Audio</small><span id="muteText">MUTE</span><i class="led" id="ledMute"></i></button>
+      <button class="key" data-cmd="settings"><small>Setup</small>⚙ SETUP</button>
+      <button class="key power" data-cmd="power" id="kPower"><small>Radio</small><span id="pwrText">⏻ OFF</span></button>
+    </div>
+  </div>
+
+  <!-- function keys -->
+  <div class="fkeys">
+    <button class="key" data-cmd="band-"><small>Band</small>◀◀</button>
+    <button class="key" data-cmd="band+"><small>Band</small>▶▶</button>
+    <button class="key" data-cmd="mode"><small>Mode</small><span id="modeKey">---</span></button>
+    <button class="key" data-cmd="step_size"><small>Step</small><span id="stepKey">--</span></button>
+    <button class="key" data-cmd="gain-"><small id="gainA">Gain</small>−</button>
+    <button class="key" data-cmd="gain+"><small id="gainB">Gain</small>+</button>
+    <button class="key" data-cmd="sq-"><small>Squelch</small>−</button>
+    <button class="key" data-cmd="sq+"><small>Squelch</small>+</button>
+  </div>
+
+  <!-- tuning -->
+  <div class="col tune-col">
+    <div class="silk">Tune</div>
+    <div class="knob big" id="tuneKnob" style="width:178px;height:178px">
+      <div class="scale" id="tuneScale"></div><div class="cap"></div><div class="ptr" id="tunePtr"></div>
+    </div>
+    <div class="tune-keys">
+      <button class="key" data-hold="-1"><small>Tune</small>−</button>
+      <button class="key" data-hold="1"><small>Tune</small>+</button>
+    </div>
+  </div>
+
+  <!-- keypad -->
+  <div class="keypad" id="keypad">
+    <button class="key" data-k="1">1</button><button class="key" data-k="2">2</button><button class="key" data-k="3">3</button>
+    <button class="key" data-k="4">4</button><button class="key" data-k="5">5</button><button class="key" data-k="6">6</button>
+    <button class="key" data-k="7">7</button><button class="key" data-k="8">8</button><button class="key" data-k="9">9</button>
+    <button class="key" data-k=".">·</button><button class="key" data-k="0">0</button><button class="key warn" data-k="clr"><small>Clear</small>CLR</button>
+    <button class="key" data-k="emode"><small>Mode</small><span id="eMode">NFM</span></button>
+    <button class="key ent" data-k="ent"><small>MHz</small>ENTER</button>
+  </div>
+  <div class="menu" id="menu"></div>
+  <div class="tip" id="tip"></div>
+</div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const STEP_NAMES = {10:"10 Hz",100:"100 Hz",500:"500 Hz",1000:"1 kHz",5000:"5 kHz",6250:"6.25 kHz",10000:"10 kHz",
+  12500:"12.5 kHz",25000:"25 kHz",100000:"100 kHz",1000000:"1 MHz",10000000:"10 MHz"};
+let st = {}, link = false, modes = ["NFM","AM","USB","LSB","WFM","DMR","NXDN"], groups = [], groupsRev = -1, bands = [];
+let entry = "", entryMode = null;
+
+/* ---- fit the 1920x360 face to whatever space it has ---- */
+function fit() {
+  const s = Math.min(innerWidth / 1920, innerHeight / 360);
+  $("face").style.transform = `scale(${s})`;
+}
+addEventListener("resize", fit); fit();
+
+/* ---- commands ---- */
+function send(cmd) {
+  return fetch("/cmd", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(cmd)})
+    .catch(() => {});
+}
+
+/* ---- 7-segment frequency ---- */
+const SEG = { // segments a b c d e f g
+  "0":"abcdef","1":"bc","2":"abdeg","3":"abcdg","4":"bcfg","5":"acdfg","6":"acdefg","7":"abc","8":"abcdefg","9":"abcdfg","-":"g"," ":""};
+function digitSvg(x, ch, lit) {
+  const w = 40, h = 80, t = 8, g = 1.5;    // width, height, thickness, gap
+  const P = {
+    a: [[t/2+g,0],[w-t/2-g,0],[w-t-g,t],[t+g,t]],
+    d: [[t+g,h-t],[w-t-g,h-t],[w-t/2-g,h],[t/2+g,h]],
+    g: [[t/2+g,h/2],[t+g,h/2-t/2],[w-t-g,h/2-t/2],[w-t/2-g,h/2],[w-t-g,h/2+t/2],[t+g,h/2+t/2]],
+    f: [[0,t/2+g],[t,t+g],[t,h/2-t/2-g],[0,h/2-g]],
+    b: [[w,t/2+g],[w,h/2-g],[w-t,h/2-t/2-g],[w-t,t+g]],
+    e: [[0,h/2+g],[t,h/2+t/2+g],[t,h-t-g],[0,h-t/2-g]],
+    c: [[w,h/2+g],[w,h-t/2-g],[w-t,h-t-g],[w-t,h/2+t/2+g]],
+  };
+  const on = SEG[ch] || "";
+  let s = "";
+  for (const k of "abcdefg") {
+    const pts = P[k].map(([px, py]) => `${(x + px + (h - py) * 0.12).toFixed(1)},${(py + 10).toFixed(1)}`).join(" ");
+    s += `<polygon points="${pts}" fill="${on.includes(k) && lit ? "var(--phos)" : "var(--ghost)"}"/>`;
+  }
+  return s;
+}
+function drawFreq(text, blink) {
+  // text like "146.520.000": digits and dots; each digit 46 wide, a dot 14
+  let x = 4, s = "";
+  for (const ch of text) {
+    if (ch === ".") { s += `<rect x="${x}" y="82" width="8" height="8" fill="var(--phos)"/>`; x += 14; continue; }
+    s += digitSvg(x, ch, ch !== " "); x += 48;
+  }
+  $("freq").setAttribute("viewBox", `0 0 ${Math.max(x, 100)} 100`);
+  $("freq").style.width = (Math.max(x, 100) * 0.74) + "px";
+  $("freq").innerHTML = s;
+  $("freq").classList.toggle("entry-blink", !!blink);
+}
+function freqText(hz) {
+  const mhz = Math.floor(hz / 1e6), khz = Math.floor(hz / 1e3) % 1000, h = hz % 1000;
+  return String(mhz).padStart(4, " ") + "." + String(khz).padStart(3, "0") + "." + String(h).padStart(3, "0");
+}
+
+/* ---- S-meter ---- */
+const METER_MAX = 60;   // dB over the noise floor; S9 = 40 (README)
+(function ticks() {
+  const marks = [["S1", 4.4], ["3", 13.3], ["5", 22.2], ["7", 31.1], ["S9", 40], ["+10", 50], ["+20", 60]];
+  $("ticks").innerHTML = marks.map(([t, db]) => `<span style="left:${db / METER_MAX * 100}%">${t}</span>`).join("");
+})();
+function sUnits(db) {
+  if (db >= 40) return `S9+${Math.round(db - 40)}`;
+  return "S" + Math.max(0, Math.round(db / 40 * 9));
+}
+
+/* ---- scope ---- */
+const cv = $("scope"), cx = cv.getContext("2d");
+let peaks = null;
+function drawScope(chars, span) {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  cx.clearRect(0, 0, w, h);
+  const n = chars ? chars.length : 0;
+  const css = getComputedStyle(document.documentElement);
+  // grid
+  cx.strokeStyle = "rgba(63,138,50,.35)"; cx.lineWidth = 1;
+  for (let i = 1; i < 6; i++) { const gx = Math.round(i * w / 6) + .5; cx.beginPath(); cx.moveTo(gx, 0); cx.lineTo(gx, h); cx.stroke(); }
+  for (let i = 1; i < 3; i++) { const gy = Math.round(i * h / 3) + .5; cx.beginPath(); cx.moveTo(0, gy); cx.lineTo(w, gy); cx.stroke(); }
+  if (!n) return;
+  if (!peaks || peaks.length !== n) peaks = new Float32Array(n);
+  const bw = w / n, sq = st.squelch || 0;
+  for (let i = 0; i < n; i++) {
+    const db = Math.max(0, chars.charCodeAt(i) - 48);
+    peaks[i] = Math.max(db, peaks[i] - 0.6);
+    const bh = Math.min(1, db / 40) * h, ph = Math.min(1, peaks[i] / 40) * h;
+    cx.fillStyle = db >= sq && sq > 0 ? css.getPropertyValue("--amber") : css.getPropertyValue("--phos");
+    cx.globalAlpha = 0.85; cx.fillRect(i * bw + 0.5, h - bh, Math.max(1, bw - 1), bh);
+    cx.globalAlpha = 0.5; cx.fillRect(i * bw + 0.5, h - ph - 1, Math.max(1, bw - 1), 2);
+  }
+  cx.globalAlpha = 1;
+  if (span && span[3] >= 0 && st.filter_bw && span[2] > span[1]) {   // the channel filter's passband
+    const mx = (span[3] + 0.5) * bw, pw = st.filter_bw / (span[2] - span[1]) * w, gap = 300 / (span[2] - span[1]) * w;
+    const x0 = st.mode === "USB" ? mx + gap : st.mode === "LSB" ? mx - pw - gap : mx - pw / 2;
+    cx.fillStyle = "rgba(255,176,0,.13)"; cx.fillRect(x0, 0, Math.max(2, pw), h);
+  }
+  if (span && span[3] >= 0) {                       // tuned-frequency marker
+    const mx = (span[3] + 0.5) * bw;
+    cx.strokeStyle = css.getPropertyValue("--amber"); cx.setLineDash([4, 3]);
+    cx.beginPath(); cx.moveTo(mx, 0); cx.lineTo(mx, h); cx.stroke(); cx.setLineDash([]);
+  }
+  if (sq > 0) {                                      // squelch line
+    const sy = h - Math.min(1, sq / 40) * h;
+    cx.strokeStyle = "rgba(255,176,0,.55)"; cx.beginPath(); cx.moveTo(0, sy); cx.lineTo(w, sy); cx.stroke();
+  }
+}
+
+/* ---- click the spectrum to tune ---- */
+(function () {
+  const box = $("scopeBox"), cur = $("cursor");
+  const at = e => { const r = box.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  box.addEventListener("pointermove", e => {
+    if (!st.span || !(st.span[2] > st.span[1])) { cur.style.display = "none"; return; }
+    const f = at(e), [, lo, hi] = st.span;
+    let txt = "TUNE THIS CHANNEL";
+    if (!st.scan) {       // what the radio will round to (it also moves onto a peak right beside the click)
+      const step = Math.max(st.step || 1000, ["USB", "LSB", "AM"].includes(st.mode) ? 1000 : 5000);
+      txt = (Math.round((lo + f * (hi - lo)) / step) * step / 1e6).toFixed(4);
+    }
+    cur.style.display = "block"; cur.style.left = (f * box.clientWidth) + "px";
+    cur.classList.toggle("flip", f > 0.8); $("cursorText").textContent = txt;
+  });
+  box.addEventListener("pointerleave", () => cur.style.display = "none");
+  box.addEventListener("click", e => { if (st.span && st.span[2] > st.span[1]) send({cmd: "scope_tune", frac: at(e)}); });
+})();
+
+/* ---- knobs ---- */
+function scaleMarks(id, count, radius) {
+  const el = $(id); let s = "";
+  for (let i = 0; i < count; i++) {
+    const a = -135 + i * 270 / (count - 1);
+    s += `<span style="--r:${radius}px;transform:rotate(${a}deg)"></span>`;
+  }
+  el.innerHTML = s;
+}
+scaleMarks("volScale", 11, 70); scaleMarks("sqScale", 9, 58);
+(function () { const el = $("tuneScale"); let s = ""; for (let i = 0; i < 36; i++) s += `<span style="--r:103px;transform:rotate(${i * 10}deg)"></span>`; el.innerHTML = s; })();
+
+function capture(el, e) { try { el.setPointerCapture(e.pointerId); } catch (_) {} }
+function knob(id, onTurn, onClick, detentDeg) {
+  const el = $(id); let last = null, acc = 0, moved = false;
+  const angle = e => { const r = el.getBoundingClientRect(); return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
+  el.addEventListener("pointerdown", e => { capture(el, e); last = angle(e); acc = 0; moved = false; });
+  el.addEventListener("pointermove", e => {
+    if (last === null) return;
+    let a = angle(e), d = a - last; if (d > 180) d -= 360; if (d < -180) d += 360;
+    last = a; acc += d;
+    while (Math.abs(acc) >= detentDeg) { const dir = Math.sign(acc); acc -= dir * detentDeg; moved = true; onTurn(dir); }
+  });
+  const end = () => { if (last !== null && !moved && onClick) onClick(); last = null; };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", () => { last = null; });
+  el.addEventListener("wheel", e => { e.preventDefault(); onTurn(e.deltaY < 0 ? 1 : -1); }, {passive: false});
+}
+let tuneAngle = 0;
+knob("volKnob", d => send({cmd: "volume", delta: d * 0.05}), () => send({cmd: "mute"}), 18);
+knob("sqKnob", d => send({cmd: "sq", delta: d}), null, 15);
+knob("tuneKnob", d => { tuneAngle += d * 10; $("tunePtr").style.transform = `rotate(${tuneAngle}deg)`; send({cmd: "step", dir: d}); }, null, 12);
+
+/* ---- keys ---- */
+const ACTIONS = {
+  "band-": () => send({cmd: "band", dir: -1}), "band+": () => send({cmd: "band", dir: 1}),
+  "mode": () => send({cmd: "mode"}), "step_size": () => send({cmd: "step_size"}),
+  "gain-": () => send({cmd: "gain", dir: -1}), "gain+": () => send({cmd: "gain", dir: 1}),
+  "sq-": () => send({cmd: "sq", delta: -1}), "sq+": () => send({cmd: "sq", delta: 1}),
+  "scan": () => send({cmd: "scan"}), "skip": () => send({cmd: "skip"}), "lockout": () => send({cmd: "lockout"}),
+  "noise_filter": () => send({cmd: "noise_filter"}), "mute": () => send({cmd: "mute"}),
+  "fav": () => { send({cmd: "preset_add"}); flash("SAVED TO FAVORITES"); },
+  "groups": () => openPanel(),
+  // the console shows the settings page over everything; the face on its own opens it in place
+  "settings": () => { if (parent !== window) parent.postMessage({ openSettings: "radio" }, "*"); else location.href = "/settings#radio"; },
+  "power": () => { if (power.radio === "on") setPower(false); else if (power.radio === "off" || power.radio === "unknown") setPower(true); },
+};
+document.querySelectorAll("[data-cmd]").forEach(b => b.addEventListener("click", e => {
+  if (b.dataset.cmd === "bw") bwMenu(e); else ACTIONS[b.dataset.cmd]();
+}));
+onMenu($("kBw"), bwMenu);
+
+// TUNE -/+: one step on press; held, repeats 5x a second, and after 2 s ten steps at a time (as on the deck)
+document.querySelectorAll("[data-hold]").forEach(b => {
+  let timer = null, start = 0;
+  const dir = +b.dataset.hold;
+  const stop = () => { clearTimeout(timer); clearInterval(timer); timer = null; b.classList.remove("pressed"); };
+  b.addEventListener("pointerdown", e => {
+    capture(b, e); b.classList.add("pressed");
+    send({cmd: "step", dir}); start = performance.now();
+    timer = setTimeout(() => { timer = setInterval(() => send({cmd: "step", dir, fast: performance.now() - start >= 2000}), 200); }, 400);
+  });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(ev => b.addEventListener(ev, stop));
+});
+
+/* ---- keypad: direct frequency entry ---- */
+function showEntry() { send({cmd: "entry", text: entry}); render(); }
+function keypad(k) {
+  if (k === "clr") { if (entry) { entry = entry.slice(0, -1); } else { entryMode = null; } showEntry(); return; }
+  if (k === "emode") { const m = entryMode || st.mode || "NFM"; entryMode = modes[(modes.indexOf(m) + 1) % modes.length]; render(); return; }
+  if (k === "ent") {
+    if (entry && !isNaN(parseFloat(entry))) send({cmd: "tune", mhz: parseFloat(entry), mode: entryMode || st.mode});
+    else if (entryMode && !entry) send({cmd: "mode", mode: entryMode});
+    entry = ""; entryMode = null; showEntry(); return;
+  }
+  if (k === "." && entry.includes(".")) return;
+  if (entry.length < 10) entry += k;
+  showEntry();
+}
+document.querySelectorAll("[data-k]").forEach(b => b.addEventListener("click", () => keypad(b.dataset.k)));
+
+/* ---- keyboard ---- */
+addEventListener("keydown", e => {
+  if (e.target.closest && e.target.closest("input, select")) return;
+  if (e.key === "Escape" && $("menu").classList.contains("open")) { closeMenu(); e.preventDefault(); return; }
+  if (e.repeat && !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const k = e.key;
+  if (/^[0-9.]$/.test(k)) keypad(k);
+  else if (k === "Enter") keypad("ent");
+  else if (k === "Backspace") keypad("clr");
+  else if (k === "Escape") { if ($("panel").classList.contains("open")) closePanel(); else { entry = ""; entryMode = null; showEntry(); } }
+  else if (k === "ArrowUp" || k === "ArrowRight") send({cmd: "step", dir: 1});
+  else if (k === "ArrowDown" || k === "ArrowLeft") send({cmd: "step", dir: -1});
+  else if (k === "PageUp") { if ($("panel").classList.contains("open")) turnPage(-1); else send({cmd: "band", dir: 1}); }
+  else if (k === "PageDown") { if ($("panel").classList.contains("open")) turnPage(1); else send({cmd: "band", dir: -1}); }
+  else if (k === "m") send({cmd: "mode"});
+  else if (k === "s") send({cmd: "scan"});
+  else if (k === " ") send({cmd: "mute"});
+  else if (k === "g") openPanel();
+  else return;
+  e.preventDefault();
+});
+
+/* ---- presets panel ---- */
+let panelGroup = null, flashTimer = null, dragged = false, pages = {}, perPage = 16;
+async function loadGroups() {
+  try {
+    const r = await (await fetch("/groups", {cache: "no-store"})).json();
+    groups = r.groups; modes = r.modes || modes; bands = r.bands || bands;
+    if (panelGroup && !groups.some(g => g.name === panelGroup)) panelGroup = groups[0] && groups[0].name;
+    if ($("panel").classList.contains("open")) drawPanel();
+  } catch (e) {}
+}
+function openPanel() {
+  panelGroup = panelGroup || st.group || (groups[0] && groups[0].name);
+  $("panel").classList.add("open"); $("monPanel").classList.remove("open");
+  showTuned(); drawPanel();
+}
+function showTuned() {              // open on the page with the preset that is playing
+  const g = groups.find(x => x.name === panelGroup);
+  const i = g ? g.presets.findIndex(p => p.freq === st.freq && p.name === st.label) : -1;
+  if (i >= 0) { measure(); pages[panelGroup] = Math.floor(i / perPage); }
+}
+function measure() {
+  const gh = $("grid").clientHeight, cols = 4;
+  if (gh > 0) perPage = cols * Math.max(1, Math.floor((gh + 5) / 43));
+}
+function turnPage(d) {
+  const g = groups.find(x => x.name === panelGroup); if (!g) return;
+  const n = Math.max(1, Math.ceil(g.presets.length / perPage));
+  const p = Math.max(0, Math.min(n - 1, (pages[panelGroup] || 0) + d));
+  if (p !== (pages[panelGroup] || 0)) { pages[panelGroup] = p; drawPanel(); }
+}
+function closePanel() { $("panel").classList.remove("open"); closeEditor(); closeMenu(); }
+function flash(text) { $("pInfo").textContent = text; $("label").dataset.flash = text; clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { delete $("label").dataset.flash; $("pInfo").textContent = "right-click: edit · drag: reorder"; render(); }, 2500); render(); }
+const toneText = t => t ? (t.startsWith("D") ? " " + t : " T" + t) : "";
+function drawPanel() {
+  $("tabs").innerHTML = groups.map(g => `<button class="tab ${g.name === panelGroup ? "sel" : ""} ${g.custom ? "custom" : ""}" data-g="${esc(g.name)}">${esc(g.name)} <span class="dim">${g.presets.length}</span></button>`).join("");
+  $("tabs").querySelectorAll("[data-g]").forEach(b => {
+    b.onclick = () => { panelGroup = b.dataset.g; if (!(panelGroup in pages)) showTuned(); drawPanel(); };
+    onMenu(b, e => { panelGroup = b.dataset.g; drawPanel(); groupMenu(e, b.dataset.g); });
+  });
+  const sel = $("tabs").querySelector(".sel"); if (sel) sel.scrollIntoView({block: "nearest", inline: "nearest"});
+  $("tabrow").classList.toggle("over", $("tabs").scrollWidth > $("tabs").clientWidth + 2);
+  const g = groups.find(x => x.name === panelGroup);
+  const ps = g ? g.presets : [];
+  measure();
+  const nPages = Math.max(1, Math.ceil(ps.length / perPage));
+  const page = Math.min(pages[panelGroup] || 0, nPages - 1); pages[panelGroup] = page;
+  const first = page * perPage;
+  $("grid").innerHTML = ps.slice(first, first + perPage).map((p, k) => {
+    const i = first + k, here = st.freq === p.freq && st.label === p.name;
+    return `<button class="cell ${here ? "here" : ""} ${p.skip ? "skip" : ""}" data-i="${i}"><b>${esc(p.name)}</b><i>${(p.freq / 1e6).toFixed(4)} ${p.mode}${toneText(p.tone)}</i></button>`;
+  }).join("") || `<span class="dim">No presets in this group. Tune a station and press + ADD HERE.</span>`;
+  $("pager").style.visibility = nPages > 1 ? "visible" : "hidden";
+  $("pPage").textContent = `${page + 1}/${nPages}`;
+  $("pPrev").disabled = page === 0; $("pNext").disabled = page >= nPages - 1;
+  $("grid").querySelectorAll("[data-i]").forEach(b => {
+    const i = +b.dataset.i;
+    b.onclick = () => { if (dragged) return; tunePreset(panelGroup, i); };
+    onMenu(b, e => presetMenu(e, panelGroup, i));
+    dragSort(b, i);
+  });
+  const scanning = st.scan && st.group === panelGroup;
+  $("pScan").textContent = scanning ? "STOP SCAN" : "SCAN ALL";
+  $("pScan").classList.toggle("sel", !!scanning);
+}
+function tunePreset(group, i) {
+  const p = groups.find(x => x.name === group).presets[i];
+  send({cmd: "preset", group, index: i, freq: p.freq, name: p.name});
+}
+async function presetOp(body, done) {
+  try {
+    const r = await fetch("/presets", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if (!j.ok) { flash(j.error || "FAILED"); return j.error || "failed"; }
+    if (done) flash(done);
+    await loadGroups();
+    return null;
+  } catch (e) { flash("NO BRIDGE"); return "no bridge"; }
+}
+$("pClose").onclick = closePanel;
+$("pPrev").onclick = () => turnPage(-1); $("pNext").onclick = () => turnPage(1);
+$("grid").addEventListener("wheel", e => { e.preventDefault(); turnPage(e.deltaY > 0 ? 1 : -1); }, {passive: false});
+$("tPrev").onclick = () => $("tabs").scrollBy({left: -300, behavior: "smooth"});
+$("tNext").onclick = () => $("tabs").scrollBy({left: 300, behavior: "smooth"});
+$("tabs").addEventListener("wheel", e => { e.preventDefault(); $("tabs").scrollLeft += (e.deltaY || e.deltaX); }, {passive: false});
+addEventListener("resize", () => { if ($("panel").classList.contains("open")) drawPanel(); });
+$("pScan").onclick = () => { if (st.scan && st.group === panelGroup) send({cmd: "scan"}); else send({cmd: "scan_group", group: panelGroup}); };
+$("pAdd").onclick = () => openEditor(panelGroup || "FAVORITES", null);
+$("pGroup").onclick = () => askName("NEW GROUP", "", name => presetOp({op: "group_new", group: name}, `GROUP ${name.toUpperCase()} MADE`).then(err => { if (!err) { panelGroup = name.toUpperCase(); drawPanel(); } }));
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]); }
+
+/* ---- right-click (or long press) menus ---- */
+function faceXY(e) {
+  const r = $("face").getBoundingClientRect(), s = r.width / 1920;
+  return [(e.clientX - r.left) / s, (e.clientY - r.top) / s];
+}
+function onMenu(el, fn) {
+  el.addEventListener("contextmenu", e => { e.preventDefault(); fn(e); });
+  let t = null, x0 = 0, y0 = 0;          // long press for touch screens
+  el.addEventListener("pointerdown", e => { if (e.pointerType !== "touch") return; x0 = e.clientX; y0 = e.clientY;
+    t = setTimeout(() => { t = null; dragged = true; fn(e); setTimeout(() => dragged = false, 400); }, 550); });
+  el.addEventListener("pointermove", e => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) { clearTimeout(t); t = null; } });
+  ["pointerup", "pointercancel"].forEach(ev => el.addEventListener(ev, () => { clearTimeout(t); t = null; }));
+}
+function showMenu(e, title, items, cols) {
+  const m = $("menu");
+  m.classList.toggle("cols", !!cols);
+  m.innerHTML = (title ? `<div class="mh">${esc(title)}</div>` : "") + items.map((it, k) =>
+    it === "-" ? `<div class="sep"></div>` : `<button data-k="${k}" class="${it.cls || ""}">${esc(it.label)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</button>`).join("");
+  m.querySelectorAll("[data-k]").forEach(b => b.onclick = ev => {
+    ev.stopPropagation(); const it = items[+b.dataset.k];
+    if (it.keep) { it.run(b); return; }
+    closeMenu(); it.run();
+  });
+  m.classList.add("open");
+  let [x, y] = faceXY(e);
+  const w = m.offsetWidth, h = m.offsetHeight;
+  x = Math.min(x, 1920 - w - 6); y = Math.max(6, Math.min(y, 360 - h - 6));
+  m.style.left = x + "px"; m.style.top = y + "px";
+}
+function closeMenu() { $("menu").classList.remove("open"); }
+addEventListener("pointerdown", e => { if (!$("menu").contains(e.target)) closeMenu(); }, true);
+
+function presetMenu(e, group, i) {
+  const ps = groups.find(x => x.name === group).presets, p = ps[i];
+  const move = to => presetOp({op: "move", group, index: i, to});
+  showMenu(e, `${p.name} · ${(p.freq / 1e6).toFixed(4)} ${p.mode}`, [
+    {label: "▶ TUNE", run: () => tunePreset(group, i)},
+    {label: "✎ EDIT / RENAME…", run: () => openEditor(group, i)},
+    {label: "⧉ COPY TO GROUP…", run: () => openEditor(group, i, true)},
+    {label: p.skip ? "☐ SKIP IN SCAN (now skipped)" : "☑ SKIP IN SCAN", run: () =>
+      presetOp({op: "save", group, index: i, preset: {...p, skip: !p.skip}}, p.skip ? `${p.name} SCANNED AGAIN` : `${p.name} SKIPPED IN SCAN`)},
+    "-",
+    {label: "⇤ MOVE TO FIRST", run: () => move(0)},
+    {label: "← MOVE EARLIER", run: () => move(i - 1)},
+    {label: "→ MOVE LATER", run: () => move(i + 1)},
+    {label: "⇥ MOVE TO LAST", run: () => move(ps.length - 1)},
+    "-",
+    {label: "✕ DELETE", cls: "danger", keep: true, run: b => {
+      if (b.dataset.armed) { closeMenu(); presetOp({op: "delete", group, index: i}, `DELETED ${p.name}`); return; }
+      b.dataset.armed = 1; b.textContent = "✕ DELETE? CLICK AGAIN"; }},
+  ]);
+}
+function groupMenu(e, group) {
+  const g = groups.find(x => x.name === group);
+  const items = [
+    {label: "✎ RENAME GROUP…", run: () => askName("RENAME " + group, group, name => presetOp({op: "group_rename", group, name}, "RENAMED").then(err => { if (!err) { panelGroup = name.toUpperCase(); drawPanel(); } }))},
+    {label: "↕ SORT BY FREQUENCY", run: () => presetOp({op: "sort", group, by: "freq"}, "SORTED")},
+    {label: "↕ SORT BY NAME", run: () => presetOp({op: "sort", group, by: "name"}, "SORTED")},
+    {label: "+ NEW GROUP…", run: () => $("pGroup").onclick()},
+  ];
+  if (g && g.custom) items.push("-", {label: "↺ UNDO ALL EDITS TO GROUP", keep: true, cls: "danger", run: b => {
+    if (b.dataset.armed) { closeMenu(); presetOp({op: "group_reset", group}, "GROUP RESET"); return; }
+    b.dataset.armed = 1; b.textContent = "↺ RESET? CLICK AGAIN"; }});
+  items.push("-", {label: "✕ DELETE GROUP", cls: "danger", keep: true, run: b => {
+    if (b.dataset.armed) { closeMenu(); presetOp({op: "group_delete", group}, `DELETED ${group}`); return; }
+    b.dataset.armed = 1; b.textContent = `✕ DELETE ${g ? g.presets.length : 0} PRESETS? CLICK AGAIN`; }});
+  showMenu(e, group, items);
+}
+
+/* ---- drag a preset to a new place in its group ---- */
+function dragSort(el, from) {
+  let start = null, target = null, after = false;
+  const clear = () => $("grid").querySelectorAll(".drop-before,.drop-after").forEach(c => c.classList.remove("drop-before", "drop-after"));
+  el.addEventListener("pointerdown", e => { if (e.button !== 0) return; start = [e.clientX, e.clientY]; target = null; });
+  el.addEventListener("pointermove", e => {
+    if (!start) return;
+    if (!el.classList.contains("drag")) {
+      if (Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 10) return;
+      capture(el, e); el.classList.add("drag"); dragged = true;
+    }
+    clear();
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    $("pPrev").classList.toggle("drop", under === $("pPrev") && !$("pPrev").disabled);
+    $("pNext").classList.toggle("drop", under === $("pNext") && !$("pNext").disabled);
+    if (under === $("pPrev") || under === $("pNext")) { target = under === $("pPrev") ? "prev" : "next"; return; }
+    const cell = under && under.closest(".cell");
+    target = cell && cell.dataset.i !== undefined ? +cell.dataset.i : null;
+    if (target !== null && target !== from) {
+      const r = cell.getBoundingClientRect(); after = e.clientX > r.left + r.width / 2;
+      cell.classList.add(after ? "drop-after" : "drop-before");
+    }
+    const g = $("grid").getBoundingClientRect();           // scroll the list while dragging at its edges
+    if (e.clientY > g.bottom - 20) $("grid").scrollTop += 12; else if (e.clientY < g.top + 20) $("grid").scrollTop -= 12;
+  });
+  const end = () => {
+    if (el.classList.contains("drag")) {
+      el.classList.remove("drag"); clear();
+      $("pPrev").classList.remove("drop"); $("pNext").classList.remove("drop");
+      if (target === "prev" || target === "next") {     // onto the end of the previous page / start of the next
+        const page = pages[panelGroup] || 0, to = target === "prev" ? page * perPage - 1 : (page + 1) * perPage;
+        if (to >= 0) { pages[panelGroup] = page + (target === "prev" ? -1 : 1); presetOp({op: "move", group: panelGroup, index: from, to}, "MOVED"); }
+      } else if (target !== null && target !== from) {
+        let to = target + (after ? 1 : 0); if (to > from) to -= 1;
+        if (to !== from) presetOp({op: "move", group: panelGroup, index: from, to}, "MOVED");
+      }
+      setTimeout(() => dragged = false, 50);
+    }
+    start = null;
+  };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+}
+
+/* ---- preset editor ---- */
+let edWhere = null, edMode = "NFM", edAsk = null;
+function setEdMode(m) {
+  edMode = m; $("edModes").querySelectorAll("button").forEach(b => b.classList.toggle("sel", b.dataset.m === m));
+  const dmr = m === "DMR" && !edAsk;
+  $("edDmr").style.display = dmr ? "contents" : "none";
+  $("edTone").closest("label").style.display = dmr || edAsk ? "none" : "";     // DMR has no CTCSS/DCS
+}
+let edKeySet = null;           // the encryption type whose key the bunker already has (never sent here)
+const KEY_HINT = {bp: "0-255", arc4: "10 hex digits", aes128: "32 hex digits", aes256: "64 hex digits", pc5: "32 or 64 hex digits"};
+function keyHint() {
+  const enc = $("edEnc").value;
+  $("edKey").disabled = !enc; $("edKeyShow").disabled = !enc;
+  $("edKey").placeholder = !enc ? "" : edKeySet === enc ? "saved · type to replace" : KEY_HINT[enc];
+}
+$("edEnc").onchange = keyHint;
+$("edKeyShow").onclick = () => { const k = $("edKey"); k.type = k.type === "password" ? "text" : "password"; $("edKeyShow").textContent = k.type === "password" ? "SHOW" : "HIDE"; };
+function fillGroups(sel) {
+  $("edGroup").innerHTML = groups.map(g => `<option ${g.name === sel ? "selected" : ""}>${esc(g.name)}</option>`).join("")
+    + (groups.some(g => g.name === sel) ? "" : `<option selected>${esc(sel)}</option>`) + `<option value="__new">+ NEW GROUP…</option>`;
+  $("edNewGroup").style.display = "none";
+}
+function openEditor(group, i, copy) {
+  closeMenu(); edAsk = null;
+  const p = i === null ? {freq: st.freq || 146520000, mode: st.mode || "NFM", name: st.label && !st.label.startsWith("SCAN ") ? st.label : "", tone: ""}
+                       : groups.find(x => x.name === group).presets[i];
+  edWhere = {group, index: copy ? null : i};
+  $("edTitle").textContent = i === null ? "ADD PRESET" : copy ? "COPY PRESET TO GROUP" : "EDIT PRESET";
+  $("edName").value = p.name; $("edFreq").value = (p.freq / 1e6).toFixed(5).replace(/0+$/, "").replace(/\.$/, "");
+  $("edTone").value = p.tone || "";
+  $("edSkip").checked = !!p.skip;
+  const d = p.dmr || {};
+  $("edCc").innerHTML = `<option value="">ANY</option>` + Array.from({length: 16}, (_, k) => `<option value="${k}">${k}</option>`).join("");
+  $("edCc").value = d.cc ?? ""; $("edSlot").value = String(d.slot || 0); $("edTg").value = d.tg || "";
+  $("edEnc").value = d.enc || ""; $("edKey").value = ""; $("edKey").type = "password"; $("edKeyShow").textContent = "SHOW";
+  edKeySet = d.key_set ? d.enc : null; keyHint();
+  $("edMyId").value = dmrMyId || "";
+  $("edModes").innerHTML = modes.map(m => `<button class="tab" type="button" data-m="${m}">${m}</button>`).join("");
+  $("edModes").querySelectorAll("button").forEach(b => b.onclick = () => setEdMode(b.dataset.m));
+  setEdMode(p.mode);
+  fillGroups(group);
+  ["edFreq", "edTone", "edGroup", "edHere", "edSkip"].forEach(id => $(id).closest("label").style.display = "");
+  $("edModes").closest("label").style.display = "";
+  setEdMode(edMode);                       // DMR rows or the tone, for the mode
+  $("edErr").textContent = "";
+  $("editor").classList.add("open");
+  setTimeout(() => $("edName").focus(), 0);
+}
+function askName(title, value, fn) {       // the editor, with just a name field
+  openPanelIfClosed();
+  edAsk = fn; edWhere = null;
+  $("edTitle").textContent = title; $("edName").value = value; $("edErr").textContent = "";
+  ["edFreq", "edTone", "edGroup", "edSkip"].forEach(id => $(id).closest("label").style.display = "none");
+  $("edModes").closest("label").style.display = "none";
+  $("edDmr").style.display = "none";
+  $("editor").classList.add("open");
+  setTimeout(() => { $("edName").focus(); $("edName").select(); }, 0);
+}
+function openPanelIfClosed() { if (!$("panel").classList.contains("open")) openPanel(); }
+function closeEditor() { $("editor").classList.remove("open"); document.activeElement && document.activeElement.blur && document.activeElement.blur(); }
+$("edGroup").onchange = () => { const n = $("edGroup").value === "__new"; $("edNewGroup").style.display = n ? "" : "none"; if (n) $("edNewGroup").focus(); };
+$("edHere").onclick = () => { if (st.freq) { $("edFreq").value = (st.freq / 1e6).toFixed(5).replace(/0+$/, "").replace(/\.$/, ""); setEdMode(st.mode); } };
+$("edCancel").onclick = closeEditor;
+$("edSave").onclick = async () => {
+  if (edAsk) {
+    const name = $("edName").value.trim();
+    if (!name) { $("edErr").textContent = "needs a name"; return; }
+    const fn = edAsk; closeEditor(); fn(name); return;
+  }
+  const mhz = parseFloat($("edFreq").value.replace(",", "."));
+  if (!(mhz > 0)) { $("edErr").textContent = "frequency in MHz, e.g. 146.52"; return; }
+  let to = $("edGroup").value;
+  if (to === "__new") { to = $("edNewGroup").value.trim(); if (!to) { $("edErr").textContent = "name the new group"; return; } }
+  const body = {op: "save", group: edWhere.group, index: edWhere.index, to_group: to,
+    preset: {freq: Math.round(mhz * 1e6), mode: edMode, name: $("edName").value, tone: edMode === "DMR" ? "" : $("edTone").value, skip: $("edSkip").checked}};
+  if (edMode === "DMR") {
+    body.preset.dmr = {cc: $("edCc").value, slot: $("edSlot").value, tg: $("edTg").value.trim(), enc: $("edEnc").value, key: $("edKey").value};
+    const id = $("edMyId").value.trim();
+    if (id !== String(dmrMyId || "")) {
+      const e = await saveMyId(id);
+      if (e) { $("edErr").textContent = e; return; }
+    }
+  }
+  const err = await presetOp(body, edWhere.index === null ? `SAVED TO ${to.toUpperCase()}` : "SAVED");
+  if (err) { $("edErr").textContent = err; return; }
+  closeEditor(); panelGroup = to.toUpperCase(); drawPanel();
+};
+$("editor").addEventListener("keydown", e => {
+  e.stopPropagation();                     // typing here is not keypad entry
+  if (e.key === "Enter") { e.preventDefault(); $("edSave").onclick(); }
+  else if (e.key === "Escape") { e.preventDefault(); closeEditor(); }
+});
+
+/* ---- filter width ---- */
+function bwText(hz) { return hz ? (hz >= 10000 ? (hz / 1000).toFixed(0) : (hz / 1000).toFixed(1).replace(/\.0$/, "")) + "k" : "--"; }
+function bwMenu(e) {
+  const ws = st.filter_widths || [];
+  if (!ws.length) { flash(`${st.mode || ""} FILTER IS FIXED`); return; }
+  showMenu(e, `${st.mode} FILTER WIDTH`, ws.map(w => ({label: `${w === st.filter_bw ? "● " : "  "}${bwText(w)}Hz${w === ws[0] ? "  narrow" : w === ws[ws.length - 1] ? "  wide" : ""}`,
+    cls: w === st.filter_bw ? "sel" : "", run: () => send({cmd: "filter_bw", hz: w})})));
+}
+$("kBw").addEventListener("wheel", e => { e.preventDefault(); send({cmd: "filter_bw", dir: e.deltaY < 0 ? 1 : -1}); }, {passive: false});
+
+/* ---- band and mode pickers (click the BAND or MODE tag on the display) ---- */
+function mhzRange(b) {
+  const trim = v => String(+v.toFixed(3));
+  return b.hi < 1e6 * 2 && b.lo < 1e6 ? `${trim(b.lo / 1e3)}-${trim(b.hi / 1e3)} kHz` : `${trim(b.lo / 1e6)}-${trim(b.hi / 1e6)} MHz`;
+}
+function bandMenu(e) {
+  if (!bands.length) return;
+  showMenu(e, "JUMP TO BAND", bands.map(b => ({label: (b.name === st.band ? "● " : "  ") + b.name, note: `${mhzRange(b)} ${b.mode}`,
+    cls: b.name === st.band ? "sel" : "", run: () => send({cmd: "band", name: b.name})})), true);
+}
+function modeMenu(e) {
+  const NOTE = {NFM: "narrow FM: two-way, repeaters", AM: "aircraft, CB, AM broadcast", USB: "upper sideband: HF above 10 MHz",
+    LSB: "lower sideband: HF below 10 MHz", WFM: "broadcast FM", DMR: "digital voice, MOTOTRBO/Hytera (dsd-neo)", NXDN: "digital voice, Kenwood NEXEDGE/Icom IDAS 12.5 kHz (dsd-neo)"};
+  showMenu(e, "MODE", modes.map(m => ({label: (m === st.mode ? "● " : "  ") + m, note: NOTE[m] || "", cls: m === st.mode ? "sel" : "",
+    run: () => send({cmd: "mode", mode: m})})));
+}
+$("band").addEventListener("click", bandMenu); onMenu($("band"), bandMenu);
+$("mode").addEventListener("click", modeMenu); onMenu($("mode"), modeMenu);
+
+/* ---- help tips: with TIPS on, resting the pointer on something for a second explains it ---- */
+const TIPS = {
+  "#band": ["BAND", "The band you are in. Click to jump straight to any band (BAND ◀◀ ▶▶ step through them one at a time)."],
+  "#state": ["STATE", "RX listening · SCAN sweeping · HOLD the scan stopped on a signal · NO SDR dongle missing · REMOTE an rtl_tcp client has the dongle."],
+  "#mode": ["MODE", "How the signal is demodulated. Click to pick one: NFM, AM, USB, LSB, WFM, DMR or NXDN."],
+  "#group": ["GROUP", "The preset group you tuned from; scanning uses it."],
+  "#step": ["STEP", "How far one click of TUNE moves. Change it with the STEP key."],
+  "#tipsBtn": ["TIPS", "Turns these explanations on and off. With TIPS on, rest the pointer on anything for a second."],
+  "#freqBox": ["FREQUENCY", "Where the radio is tuned. Type a new one on the keypad (or keyboard) and press ENTER."],
+  "#label": ["LABEL", "The preset or channel name; on DMR or NXDN, who is talking (talkgroup and radio ID)."],
+  "#level": ["SIGNAL", "Signal strength in S-units and dB above the noise floor (S9 = 40 dB)."],
+  ".meter": ["S-METER", "Signal strength. The amber mark is the squelch: audio opens when the bar passes it."],
+  "#scopeBox": ["SPECTRUM", "Signals around the frequency (amber ones pass the squelch). Click one to tune to it; while scanning, click a channel to stop on it. The amber band is the filter width."],
+  "#span": ["SPAN", "The part of the band the spectrum shows."],
+  "#status": ["STATUS", "Gain, volume, squelch, noise filter and filter width at a glance."],
+  "#volKnob": ["VOLUME", "Drag round or scroll to change the volume; click to mute."],
+  "#sqKnob": ["SQUELCH", "How strong a signal must be to be heard (dB above noise). Higher keeps noise out; 0 hears everything."],
+  "#tuneKnob": ["TUNE", "Drag round or scroll to tune one STEP per click."],
+  '[data-cmd="groups"]': ["GROUPS", "Your presets: tune, add, edit, reorder, delete, and scan a group. Right-click a preset or a group tab for more."],
+  '[data-cmd="fav"]': ["★ FAV", "Saves what you are tuned to into the FAVORITES group."],
+  '[data-cmd="scan"]': ["SCAN", "Sweeps the group you are in (or the whole band) and stops on signals. Press again to stop."],
+  '[data-cmd="skip"]': ["SKIP", "While the scan holds a signal: move on (it is skipped for a while)."],
+  '[data-cmd="lockout"]': ["LOCK OUT", "While the scan holds a signal: never stop on that frequency again."],
+  '[data-cmd="noise_filter"]': ["NOISE FILTER", "Turns down steady hiss, buzz and whistles on AM and SSB. Off sounds most natural (and is best for CW/FT8)."],
+  '[data-cmd="bw"]': ["FILTER WIDTH", "How wide a slice around the frequency is heard. Narrower cuts noise at the sides; wider for strong or off-frequency signals. Click for the list, scroll to step."],
+  '[data-cmd="mute"]': ["MUTE", "Silences the audio; the radio keeps receiving."],
+  '[data-cmd="settings"]': ["SETUP", "Settings: which radio receiver to use (this machine's SDR or one on the network), the location, and the status board's sources."],
+  '[data-cmd="power"]': ["RADIO POWER", "Switches the radio on and off (as the Stream Deck RADIO key does)."],
+  '[data-cmd="band-"]': ["BAND ◀◀", "Previous band. Click the BAND tag on the display to jump to any band."],
+  '[data-cmd="band+"]': ["BAND ▶▶", "Next band. Click the BAND tag on the display to jump to any band."],
+  '[data-cmd="mode"]': ["MODE", "Next mode. Click the MODE tag on the display to pick one directly."],
+  '[data-cmd="step_size"]': ["STEP", "Changes how far each TUNE click moves (10 Hz to 10 MHz)."],
+  '[data-cmd="gain-"]': ["GAIN −", "Less RF gain: for strong signals that distort or a busy band. Not used below 24 MHz."],
+  '[data-cmd="gain+"]': ["GAIN +", "More RF gain: for weak signals. Too much overloads the dongle."],
+  '[data-cmd="sq-"]': ["SQUELCH −", "Opens the squelch for weaker signals."],
+  '[data-cmd="sq+"]': ["SQUELCH +", "Keeps more noise out; only stronger signals are heard."],
+  '[data-hold="-1"]': ["TUNE −", "One step down; hold to keep going (ten steps at a time after 2 s)."],
+  '[data-hold="1"]': ["TUNE +", "One step up; hold to keep going (ten steps at a time after 2 s)."],
+  '[data-k="clr"]': ["CLEAR", "Deletes the last digit typed; with nothing typed, cancels."],
+  '[data-k="emode"]': ["ENTRY MODE", "The mode to use for the frequency you are typing."],
+  '[data-k="ent"]': ["ENTER", "Tunes to the frequency typed on the keypad, in MHz."],
+  '[data-k="."]': ["POINT", "Decimal point for the frequency in MHz."],
+  "#keypad [data-k]": ["KEYPAD", "Type a frequency in MHz, then ENTER."],
+  "#pScan": ["SCAN ALL", "Scans this group (presets marked SKIP IN SCAN are passed by)."],
+  "#pAdd": ["+ ADD HERE", "Saves what you are tuned to in this group; you can name it first."],
+  "#pGroup": ["+ GROUP", "Makes a new, empty preset group."],
+  "#pPrev": ["PAGE ◀", "Previous page of presets (also PgUp or the mouse wheel). Drop a dragged preset here to move it back a page."],
+  "#pNext": ["PAGE ▶", "Next page of presets (also PgDn or the mouse wheel). Drop a dragged preset here to move it on a page."],
+  "#tPrev": ["GROUPS ◀", "Scrolls the group tabs."], "#tNext": ["GROUPS ▶", "Scrolls the group tabs."],
+  "#pClose": ["CLOSE", "Back to the radio display (Esc)."],
+  "#grid .cell": ["PRESET", "Click to tune. Right-click (or hold) to edit, rename, skip in scan, move or delete. Drag to reorder."],
+  "#tabs .tab": ["GROUP", "Shows this group's presets. Right-click to rename, sort, reset or delete it."],
+  "#edSkipRow": ["SKIP IN SCAN", "The preset still tunes, but scans pass it by: for always-on stations (weather, ATIS) or noisy channels."],
+  "#edHere": ["USE TUNED", "Fills in the frequency and mode you are tuned to."],
+  "#edCc": ["COLOR CODE", "The DMR color code your radios use (0-15). ANY: every color code."],
+  "#edSlot": ["TIMESLOT", "Which DMR timeslot to hear: 1, 2 or BOTH."],
+  "#edTg": ["TALKGROUP", "Only play this talkgroup (and private calls and texts to MY ID). Empty: every talkgroup."],
+  "#edEnc": ["ENCRYPTION", "The privacy/encryption your radios use on this channel, so the bunker can decode it."],
+  "#edKey": ["KEY", "The channel's key, as programmed in the radio. Kept on the bunker only; never shown again."],
+  "#edMyId": ["MY DMR ID", "Your radio's DMR ID. Texts and private calls to it are marked ★ in the messages."],
+  "#msgTag": ["DMR MESSAGES", "Text messages heard on DMR channels. Click to read them."],
+  "#edTone": ["TONE", "Only open for this CTCSS tone (Hz, e.g. 100) or DCS code (e.g. D023). Empty: any signal."],
+  "#coverPower": ["POWER ON", "Starts the radio."],
+};
+let tipsOn = false, tipTimer = null, tipEl = null;
+try { tipsOn = localStorage.getItem("bunkerRadioTips") === "1"; } catch (e) {}
+function tipFor(el) {
+  for (let n = el; n && n !== document.body; n = n.parentElement)
+    for (const sel in TIPS) if (n.matches && n.matches(sel)) return [n, TIPS[sel]];
+  return null;
+}
+function hideTip() { clearTimeout(tipTimer); tipTimer = null; tipEl = null; $("tip").classList.remove("show"); }
+function setTips(on) {
+  tipsOn = on; $("tipsBtn").classList.toggle("on", on);
+  try { localStorage.setItem("bunkerRadioTips", on ? "1" : "0"); } catch (e) {}
+  if (!on) hideTip();
+}
+$("tipsBtn").addEventListener("click", () => setTips(!tipsOn));
+document.addEventListener("pointerover", e => {
+  if (!tipsOn || e.pointerType === "touch") return;
+  const hit = tipFor(e.target);
+  if (!hit) { hideTip(); return; }
+  if (hit[0] === tipEl) return;
+  hideTip(); tipEl = hit[0];
+  tipTimer = setTimeout(() => {
+    if (!tipsOn || $("menu").classList.contains("open")) return;
+    const t = $("tip"), [title, text] = hit[1];
+    t.innerHTML = `<b>${esc(title)}</b>${esc(text)}`; t.classList.add("show");
+    const r = tipEl.getBoundingClientRect(), f = $("face").getBoundingClientRect(), s = f.width / 1920;
+    let x = (r.left - f.left) / s, y = (r.bottom - f.top) / s + 6;
+    if (y + t.offsetHeight > 354) y = (r.top - f.top) / s - t.offsetHeight - 6;
+    x = Math.max(6, Math.min(x, 1914 - t.offsetWidth));
+    t.style.left = x + "px"; t.style.top = Math.max(4, y) + "px";
+  }, 1000);
+});
+document.addEventListener("pointerdown", hideTip, true);
+document.addEventListener("pointerleave", hideTip);
+setTips(tipsOn);
+
+/* ---- power ---- */
+let power = {radio: "unknown", sdr: "unknown"}, powerTimer = null;
+/* ---- DMR text messages (dmr_inbox.py through /dmr/messages) ---- */
+let dmrMyId = null, dmrMsgs = [], dmrSeen = +(localStorage.getItem("radio.dmrSeen") || 0);
+async function saveMyId(id) {
+  try {
+    const j = await (await fetch("/dmr/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({my_id: id})})).json();
+    if (!j.ok) return j.error || "failed";
+    dmrMyId = j.my_id; return null;
+  } catch (e) { return "no bridge"; }
+}
+async function pollMsgs() {
+  try {
+    const j = await (await fetch("/dmr/messages?limit=200", {cache: "no-store"})).json();
+    dmrMyId = j.my_id; dmrMsgs = j.messages || [];
+  } catch (e) { return; }
+  const open = $("msgPanel").classList.contains("open");
+  if (open && dmrMsgs.length) markSeen();
+  const unseen = dmrMsgs.filter(m => m.t > dmrSeen).length;
+  const tag = $("msgTag");
+  tag.hidden = !dmrMsgs.length;
+  tag.textContent = unseen ? `✉ ${unseen}` : "✉";
+  tag.classList.toggle("new", unseen > 0);
+  if (open) drawMsgs();
+}
+function markSeen() { dmrSeen = dmrMsgs[0].t; localStorage.setItem("radio.dmrSeen", dmrSeen); }
+const who = id => id == null ? "?" : id === dmrMyId ? "YOU" : String(id);
+function drawMsgs() {
+  $("msgMe").textContent = dmrMyId ? `MY ID ${dmrMyId}` : "set MY ID in a DMR preset to mark texts to you";
+  $("msgList").innerHTML = dmrMsgs.map(m => {
+    const d = new Date(m.t * 1000), today = d.toDateString() === new Date().toDateString();
+    const when = (today ? "" : d.toLocaleDateString([], {month: "short", day: "numeric"}) + " ") + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const where = [m.channel, m.slot ? `S${m.slot}` : ""].filter(Boolean).join(" ");
+    return `<div class="m ${m.to_me ? "me" : ""}"><div class="h"><b>${esc(who(m.src))}</b><span>→ ${m.to_me ? "★ YOU" : esc(who(m.dst))}</span>` +
+      `<span>${esc(when)}</span><span class="r">${m.via === "monitor" ? '<span class="via">MON</span> ' : ""}${esc(where)}</span></div><div class="t">${esc(m.text)}</div></div>`;
+  }).join("") || `<span class="dim">No texts yet. Tune a DMR channel; texts the bunker decodes appear here.</span>`;
+}
+function openMsgs() { closePanel(); $("monPanel").classList.remove("open"); $("msgPanel").classList.add("open"); if (dmrMsgs.length) markSeen(); pollMsgs(); }
+$("msgTag").onclick = openMsgs;
+$("msgClose").onclick = () => $("msgPanel").classList.remove("open");
+$("msgClear").onclick = async () => {
+  if (!confirm("Delete every stored DMR text on the bunker?")) return;
+  try { await fetch("/dmr/messages/clear", {method: "POST"}); } catch (e) {}
+  pollMsgs();
+};
+setInterval(pollMsgs, 5000); pollMsgs();
+
+/* ---- dual-band monitor (monitor.py on the second SDR, through /monitor) ---- */
+let mon = {config: {}, status: {state: "STOPPED", log: []}};
+async function monSet(change) {
+  try {
+    const j = await (await fetch("/monitor", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(change)})).json();
+    if (!j.ok) monErr(j.error || "failed");
+  } catch (e) { monErr("no bridge"); }
+  setTimeout(pollMon, 300);
+}
+function monErr(text) {
+  const el = $("monMsg"); el.textContent = text; el.dataset.err = "1";
+  clearTimeout(monErr.t); monErr.t = setTimeout(() => { delete el.dataset.err; drawMon(); }, 4000);
+}
+async function pollMon() {
+  try { mon = await (await fetch("/monitor", {cache: "no-store"})).json(); } catch (e) { return; }
+  drawMonTag();
+  if ($("monPanel").classList.contains("open")) drawMon();
+}
+const MON_STATE = {OFF: "OFF", WATCH: "WATCHING", ACTIVE: "ACTIVE", ADSB: "ADS-B HAS IT", "NO SDR": "NO 2ND SDR", STOPPED: "NOT RUNNING"};
+function drawMonTag() {
+  const c = mon.config || {}, s = mon.status || {}, tag = $("monTag");
+  tag.hidden = s.state === "STOPPED" && !c.on;
+  tag.className = "tag mon" + (s.state === "ACTIVE" ? " active" : s.state === "WATCH" ? " on" : c.on ? " held" : "");
+  tag.textContent = s.state === "ACTIVE" ? `MON ${c.name || freqText(c.freq).trim()}` : "MON";
+  tag.title = c.on ? `Monitoring ${c.name || ""} ${(c.freq / 1e6).toFixed(4)} ${c.mode} — ${MON_STATE[s.state] || s.state}` : "Dual-band monitor: off";
+}
+function ago(t) {
+  const d = Date.now() / 1000 - t;
+  return d < 60 ? `${Math.round(d)} s ago` : d < 3600 ? `${Math.round(d / 60)} min ago` : new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+}
+function drawMon() {
+  const c = mon.config || {}, s = mon.status || {};
+  $("monOn").textContent = c.on ? "ON" : "OFF"; $("monOn").classList.toggle("on", !!c.on);
+  $("monAudio").textContent = c.audio ? "AUDIO ON" : "AUDIO OFF"; $("monAudio").classList.toggle("on", !!c.audio);
+  $("monFreq").textContent = c.freq ? (c.freq / 1e6).toFixed(4) + " MHz" : "no channel";
+  $("monMode").textContent = c.mode || "---";
+  $("monName").textContent = c.name || "";
+  $("monState").textContent = MON_STATE[s.state] || s.state;
+  $("monState").className = "tag " + (s.state === "ACTIVE" ? "inv" : s.state === "WATCH" ? "" : "amber");
+  const lvl = s.state === "WATCH" || s.state === "ACTIVE" ? Math.max(0, s.level || 0) : 0;
+  $("monLevel").textContent = `${sUnits(lvl)}  ${lvl.toFixed(0)} dB`;
+  $("monBar").style.width = Math.min(100, lvl / METER_MAX * 100) + "%";
+  $("monSq").style.left = Math.min(100, (s.squelch || 0) / METER_MAX * 100) + "%";
+  $("monSqText").textContent = s.squelch == null ? "--" : s.squelch > 0 ? `${Math.round(s.squelch)} dB` : "OPEN";
+  if (!$("monMsg").dataset.err) $("monMsg").textContent = s.msg || (s.caller ? `on air: ${s.caller}` : s.last_active ? `last heard ${ago(s.last_active)}` : (c.on && s.state === "WATCH" ? "nothing heard yet" : ""));
+  const log = s.log || [];
+  $("monLog").innerHTML = log.length ? log.map(e => `<div class="${e.now ? "now" : ""}">${esc(new Date(e.t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}))} · ` +
+      `${e.now ? "ON AIR" : esc(e.dur.toFixed(1)) + " s"}${e.caller ? " · " + esc(e.caller) : ""}</div>`).join("")
+    : `<span class="dim">Activity on the monitored channel shows here. DMR texts it decodes go to ✉ marked MON.</span>`;
+}
+function fillMonPick() {
+  const sel = $("monPick"), keep = sel.value;
+  sel.innerHTML = `<option value="">— or pick a preset —</option>` + groups.map((g, gi) =>
+    `<optgroup label="${esc(g.name)}">` + g.presets.map((p, pi) =>
+      `<option value="${gi}:${pi}">${esc(p.name)} · ${(p.freq / 1e6).toFixed(4)} ${esc(p.mode)}</option>`).join("") + `</optgroup>`).join("");
+  sel.value = keep;
+}
+function openMon() {
+  closePanel(); $("msgPanel").classList.remove("open");
+  fillMonPick(); $("monPanel").classList.add("open"); drawMon(); pollMon();
+}
+$("monTag").onclick = openMon;
+$("monClose").onclick = () => $("monPanel").classList.remove("open");
+$("monOn").onclick = () => monSet({on: !(mon.config || {}).on});
+$("monAudio").onclick = () => monSet({audio: !(mon.config || {}).audio});
+$("monHere").onclick = () => { if (st.freq) monSet({freq: st.freq, mode: st.mode, name: st.label || "", on: true}); };
+$("monPick").onchange = () => {
+  const [gi, pi] = $("monPick").value.split(":").map(Number), p = groups[gi] && groups[gi].presets[pi];
+  if (p) monSet({freq: p.freq, mode: p.mode, name: p.name, on: true});
+  $("monPick").value = "";
+};
+const monSqStep = d => monSet({squelch: Math.max(0, Math.round(((mon.status || {}).squelch || 0) + d))});
+$("monSqDn").onclick = () => monSqStep(-1);
+$("monSqUp").onclick = () => monSqStep(1);
+setInterval(pollMon, 2000); pollMon();
+
+async function pollPower() {
+  try { power = await (await fetch("/power", {cache: "no-store"})).json(); } catch (e) {}
+  render();
+}
+async function setPower(on) {
+  power.radio = on ? "starting" : "stopping"; render();
+  try { await fetch("/power", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({on})}); } catch (e) {}
+  setTimeout(pollPower, 1500);
+}
+$("coverPower").onclick = () => setPower(true);
+$("coverSetup").onclick = () => ACTIONS.settings();
+setInterval(pollPower, 3000); pollPower();
+
+/* ---- render the radio's state ---- */
+function setKnob(id, frac) { $(id).style.transform = `rotate(${-135 + 270 * Math.max(0, Math.min(1, frac))}deg)`; }
+let lastPanelKey = "";
+function render() {
+  const up = link && st.state;
+  const pr = power.radio;
+  $("pwrText").textContent = pr === "starting" ? "STARTING" : pr === "stopping" ? "STOPPING" : (up || pr === "on") ? "⏻ ON" : "⏻ OFF";
+  $("kPower").classList.toggle("off", !(up || pr === "on"));
+  $("cover").classList.toggle("show", !up || st.state === "REMOTE" || st.state === "NO SDR");
+  $("coverPower").classList.toggle("show", !up && pr === "off");
+  if (!up) {
+    $("coverText").textContent = pr === "starting" ? "STARTING…" : pr === "stopping" ? "STOPPING…" : pr === "off" ? "RADIO OFF" : "NO RADIO LINK";
+    $("coverSub").textContent = pr === "off" ? (power.sdr === "missing" ? "no SDR dongle found on USB" : power.sdr === "off" ? "SDR is powered off; POWER ON switches it on" : "press POWER ON")
+      : pr === "on" ? "radio running, waiting for it" : pr === "unknown" ? "bunker-radio is not running" : "";
+  }
+  else if (st.state === "REMOTE") { $("coverText").textContent = "REMOTE"; $("coverSub").textContent = `rtl_tcp client ${st.client || ""}`; }
+  else if (st.state === "NO SDR") { $("coverText").textContent = "NO SDR"; $("coverSub").textContent = "check the USB dongle"; }
+  if (!st.state) return;
+
+  $("band").textContent = st.band || "VFO";
+  const sEl = $("state"); sEl.textContent = st.state;
+  sEl.className = "tag " + (st.state === "SCAN" ? "amber" : st.state === "HOLD" ? "inv" : "");
+  $("mode").textContent = st.mode; $("modeKey").textContent = st.mode;
+  $("group").textContent = st.group ? `GRP ${st.group}` : "";
+  $("step").textContent = STEP_NAMES[st.step] || st.step; $("stepKey").textContent = (STEP_NAMES[st.step] || "").replace(" ", "");
+  const gain = st.gain === null || st.gain === undefined ? "HF" : st.gain.toFixed(1);
+  $("gainA").textContent = $("gainB").textContent = `Gain ${gain}`;
+
+  if (entry || entryMode) {
+    const digits = entry || "";
+    drawFreq((digits + "").padStart(8, " ").slice(-10), true);
+    $("unit").textContent = (entryMode || st.mode) + " ⏎";
+  } else {
+    drawFreq(freqText(st.freq), false);
+    $("unit").textContent = "MHz";
+  }
+  $("eMode").textContent = entryMode || st.mode;
+
+  const lab = $("label");
+  lab.textContent = lab.dataset.flash || st.label || " ";
+  lab.style.color = lab.dataset.flash ? "var(--amber)" : "";
+  const lvl = Math.max(0, st.level || 0);
+  $("level").textContent = `${sUnits(lvl)}  ${lvl.toFixed(0)} dB`;
+  $("bar").style.width = Math.min(100, lvl / METER_MAX * 100) + "%";
+  $("sqMark").style.left = Math.min(100, (st.squelch || 0) / METER_MAX * 100) + "%";
+  if (st.span) {
+    const [name, lo, hi] = st.span;
+    $("span").textContent = hi > lo ? `${name || ""}  ${(lo / 1e6).toFixed(3)} – ${(hi / 1e6).toFixed(3)} MHz` : (name || "");
+  }
+  drawScope(st.scope, st.span);
+  $("status").textContent = `${st.gain === null ? "G HF" : "G" + Math.round(st.gain)} · ${st.muted ? "MUTED" : "VOL " + Math.round(st.volume * 100)} · SQL ${Math.round(st.squelch)} · NR ${st.noise_filter ? "ON" : "OFF"} · BW ${bwText(st.filter_bw)}`;
+  $("bwText").textContent = st.filter_bw ? bwText(st.filter_bw) : "FIXED";
+
+  $("volText").textContent = st.muted ? "MUTED" : `${Math.round(st.volume * 100)}%`;
+  $("sqText").textContent = st.squelch > 0 ? `${Math.round(st.squelch)} dB` : "OPEN";
+  setKnob("volPtr", st.volume); setKnob("sqPtr", st.squelch / 40);
+  $("kScan").classList.toggle("on", !!st.scan); $("ledScan").classList.toggle("lit", !!st.scan);
+  $("ledNr").classList.toggle("lit", !!st.noise_filter);
+  $("kMute").classList.toggle("on", !!st.muted); $("ledMute").classList.toggle("lit", !!st.muted);
+  $("muteText").textContent = st.muted ? "MUTED" : "MUTE";
+
+  if (st.groups_rev !== groupsRev) { groupsRev = st.groups_rev; loadGroups(); }
+  const pk = [st.freq, st.label, st.scan, st.group].join("|");
+  if (pk !== lastPanelKey && $("panel").classList.contains("open")) { lastPanelKey = pk; drawPanel(); }
+}
+
+/* ---- state stream ---- */
+function connect() {
+  const es = new EventSource("/events");
+  es.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m._link) { link = m._link === "up"; if (!link) st = {}; render(); return; }
+    st = m; link = true; render();
+  };
+  es.onerror = () => { link = false; render(); };   // EventSource reconnects by itself
+}
+loadGroups(); connect(); render();
+</script>
+<script src="/osk.js"></script>
+</body>
+</html>
