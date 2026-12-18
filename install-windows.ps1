@@ -9,6 +9,7 @@
 #   - adds dsd-neo (the DMR decoder), which also brings the RTL-SDR driver library
 #   - downloads Zadig and opens it once, to put the WinUSB driver on the dongle
 #   - starts it now and at every sign-in (a Startup-folder shortcut), and announces it to the phone apps
+#   - adds Bunker Radio to the Start menu: the console in a window of its own (Chrome or Edge)
 # Testing: $env:BUNKER_SRC = "<folder from deploy/make-release.sh>" installs from that folder.
 
 $ErrorActionPreference = "Stop"
@@ -119,6 +120,43 @@ $Lnk.Description = "Bunker Radio"
 $Lnk.Save()
 Start-Process -FilePath $VPyw -ArgumentList "`"$(Join-Path $Dest 'launcher.py')`"" -WorkingDirectory $Dest -WindowStyle Hidden
 
+Say "Bunker Radio app (Start menu)"
+# its own window, no tabs or address bar: Chrome if installed, else Edge (every Windows 10/11 has it)
+$Browser = @(
+    (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe"),
+    (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe"),
+    (Join-Path $env:LOCALAPPDATA "Google\Chrome\Application\chrome.exe"),
+    (Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"),
+    (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe")
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+$Icon = Join-Path $Dest "web\icon.ico"
+try {
+    Add-Type -AssemblyName System.Drawing
+    $src = [System.Drawing.Image]::FromFile((Join-Path $Dest "web\icon.png"))
+    $bmp = New-Object System.Drawing.Bitmap -ArgumentList $src, 256, 256
+    $src.Dispose()
+    $png = New-Object System.IO.MemoryStream
+    $bmp.Save($png, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bytes = $png.ToArray()
+    $ico = New-Object System.IO.BinaryWriter ([System.IO.File]::Create($Icon))
+    $ico.Write([uint16]0); $ico.Write([uint16]1); $ico.Write([uint16]1)                  # an .ico holding one 256 px PNG
+    $ico.Write([byte]0); $ico.Write([byte]0); $ico.Write([byte]0); $ico.Write([byte]0)
+    $ico.Write([uint16]1); $ico.Write([uint16]32); $ico.Write([uint32]$bytes.Length); $ico.Write([uint32]22)
+    $ico.Write($bytes); $ico.Close()
+} catch { $Icon = $null }
+$Programs = [Environment]::GetFolderPath("Programs")
+$App = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $Programs "Bunker Radio.lnk"))
+if ($Browser) {
+    $App.TargetPath = $Browser
+    $App.Arguments = "--app=http://localhost:8092/ --window-size=1280,960"
+} else {
+    $App.TargetPath = "http://localhost:8092/"
+}
+if ($Icon -and (Test-Path $Icon)) { $App.IconLocation = "$Icon,0" }
+$App.Description = "Bunker Radio"
+$App.Save()
+Write-Host "added Bunker Radio to the Start menu"
+
 Say "The dongle's driver (once per dongle)"
 $Zadig = Join-Path $Dest "bin\zadig.exe"
 if (-not (Test-Path $Zadig)) { Invoke-WebRequest -UseBasicParsing -Headers $Ua -Uri $ZadigUrl -OutFile $Zadig }
@@ -132,6 +170,7 @@ for ($i = 0; $i -lt 20; $i++) {
     try { Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8092/" -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep 1 }
 }
 Say "Done"
-Write-Host "Bunker Radio is running: open http://localhost:8092 in a browser, or the Bunker Radio app on a phone"
+Write-Host "Bunker Radio is running: open Bunker Radio from the Start menu, http://localhost:8092 in a browser,"
+Write-Host "or the Bunker Radio app on a phone"
 Write-Host "on this network. If Windows Firewall asks about Python, allow Private networks (the phone app needs it)."
-Start-Process "http://localhost:8092/"
+Start-Process (Join-Path $Programs "Bunker Radio.lnk")

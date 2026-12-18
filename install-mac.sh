@@ -159,6 +159,15 @@ if ! curl -s -m 1 -o /dev/null http://127.0.0.1:8092/; then
     launchctl kickstart "gui/\$(id -u)/$LABEL" 2> /dev/null || launchctl bootstrap "gui/\$(id -u)" "$PLIST"
     for _ in \$(seq 1 30); do curl -s -m 1 -o /dev/null http://127.0.0.1:8092/ && break; sleep 0.5; done
 fi
+# its own window, no tabs or address bar, where a Chromium browser is installed; else the default browser
+for b in "Google Chrome" "Microsoft Edge" "Brave Browser" "Chromium"; do
+    for d in /Applications "\$HOME/Applications"; do
+        if [ -d "\$d/\$b.app" ]; then
+            open -na "\$d/\$b.app" --args --app=http://localhost:8092/ --window-size=1280,960
+            exit 0
+        fi
+    done
+done
 open "http://localhost:8092/"
 EOF
 chmod +x "$APP/Contents/MacOS/BunkerRadio"
@@ -174,7 +183,7 @@ if [ -f "$DEST/web/icon.png" ]; then
 fi
 touch "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2> /dev/null || true
-echo "added $APP"
+echo "added $APP (it opens in its own window when Chrome, Edge or Brave is installed)"
 
 for _ in $(seq 1 20); do
     curl -s -o /dev/null http://127.0.0.1:8092/ && break
@@ -185,4 +194,4 @@ echo "Bunker Radio is running: open the Bunker Radio app (in Applications and La
 echo "http://localhost:8092 in a browser, or the Bunker Radio app on a phone on this network. Plug in the RTL-SDR dongle if it isn't already."
 echo "If macOS asks whether Python may find devices on the local network or accept incoming"
 echo "connections, click Allow: the phone apps need it."
-open "http://localhost:8092/" 2> /dev/null || true
+open -a "$APP" 2> /dev/null || open "http://localhost:8092/" 2> /dev/null || true
