@@ -107,7 +107,7 @@ FIELDS = {
     ("weather", "ecowitt"): [("host", "Gateway address (IP)", "text")],
     ("weather", "nws"): [("station", "NWS station (e.g. KNYC)", "text")],
     ("weather", "json"): [("url", "URL", "text")],
-    ("calendar", "google"): [("google", "Calendars, one per line:  Name | secret address in iCal format", "list")],
+    ("calendar", "google"): [("google", "Calendars, one per line:  Name | Google Calendar link", "list")],
     ("calendar", "ics"): [("ics", "Calendars, one per line:  Name | iCal URL", "list")],
     ("meshtastic", "bunker"): [("channels", "Channel names in order (0, 1, 2...), comma separated", "text")],
     ("meshtastic", "usb"): [("port", "Serial port (blank: first node found)", "text")],
@@ -127,10 +127,12 @@ MESH_REGIONS = ["US", "EU_868", "EU_433", "ANZ", "ANZ_433", "NZ_865", "CN", "JP"
 OPTIONS = {("meshtastic", "mqtt", "region"): MESH_REGIONS}
 # shown under each SET UP form
 HELP = {
-    ("calendar", "google"): "Google Calendar on a computer or a phone browser (the Android app can't do this): "
-                            "calendar.google.com > Settings (gear) > under 'Settings for my calendars' pick the calendar > "
-                            "Integrate calendar > copy 'Secret address in iCal format'. One line per calendar, e.g. "
-                            "Family | https://calendar.google.com/calendar/ical/.../basic.ics",
+    ("calendar", "google"): "One line per calendar: Name | link. Best is the calendar's 'Secret address in iCal format' "
+                            "(it keeps the calendar private): on a computer, calendar.google.com > gear > Settings > "
+                            "pick the calendar under 'Settings for my calendars' > Integrate calendar > copy it. On a "
+                            "phone, open calendar.google.com in the browser and choose 'Desktop site' in the browser "
+                            "menu first (the Google Calendar app can't show it). A public calendar works with any "
+                            "link to it: its settings page, a share link or its calendar ID.",
     ("calendar", "ics"): "iCloud: Calendar app > share the calendar > Public Calendar > copy the link (webcal://...). "
                          "Any other iCal (.ics) link works too.",
     ("power", "powerwall"): "Tesla Powerwall 2 / Powerwall+ gateway on this network; the password is the gateway's "
@@ -211,6 +213,61 @@ def settings_view():
     return out
 
 
+GOOGLE_ICS = re.compile(r"^https://calendar\.google\.com/calendar/ical/[^/\s]+/(public|private-[0-9a-f]+)/basic\.ics$")
+GOOGLE_PRIVATE_HELP = ("this calendar is private, so Google only gives it out through its secret address. On a computer "
+                       "(or a phone browser in desktop mode): calendar.google.com > gear > Settings > pick the calendar > "
+                       "Integrate calendar > copy 'Secret address in iCal format' and paste that here")
+
+
+def _b64_id(text):
+    """Google's settings and share links carry the calendar ID in URL-safe base64."""
+    try:
+        v = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return v if re.fullmatch(r"[\w.+#-]+@[\w.-]+", v) else None
+
+
+def google_ics(text):
+    """The iCal address for whatever Google Calendar link was pasted: the secret or public iCal address
+    as it is; a settings page (.../r/settings/calendar/<id>), a share link (?cid=), an embed link (?src=)
+    or a bare calendar ID (name@gmail.com, ...@group.calendar.google.com) becomes the calendar's
+    public address, which works when the calendar is shared publicly."""
+    u = re.sub(r"^webcal://", "https://", text.strip())
+    u = re.sub(r"^http://", "https://", u)
+    if GOOGLE_ICS.match(u):
+        return u
+    cid = None
+    m = re.search(r"/settings/calendar/([A-Za-z0-9_-]+)", u)
+    if m:
+        cid = _b64_id(m.group(1))
+    m = None if cid else re.search(r"[?&](cid|src)=([^&#\s]+)", u)
+    if m:
+        v = urllib.parse.unquote(m.group(2))
+        cid = v if "@" in v else _b64_id(v)
+    if not cid and re.fullmatch(r"[\w.+#-]+@[\w.-]+", u):
+        cid = u
+    if not cid:
+        raise SettingsError("that is not a Google Calendar link: paste the calendar's 'Secret address in iCal "
+                            "format', its settings page address, or its calendar ID")
+    return f"https://calendar.google.com/calendar/ical/{urllib.parse.quote(cid, safe='@')}/public/basic.ics"
+
+
+def _check_google(name, url):
+    """Fetch it once while the person is still at the form, so a private calendar is explained now."""
+    try:
+        body = http(url, raw=True, timeout=15).decode("utf-8", "replace")
+    except Fail as e:
+        if "/public/" in url and str(e) in ("HTTP 404", "HTTP 403"):
+            raise SettingsError(f"{name}: {GOOGLE_PRIVATE_HELP}") from None
+        if str(e) in ("HTTP 404", "HTTP 403"):
+            raise SettingsError(f"{name}: Google doesn't know that address (a secret address changes when it is "
+                                "reset): copy it again") from None
+        return              # offline or Google busy: keep it, the board retries
+    if "BEGIN:VCALENDAR" not in body:
+        raise SettingsError(f"{name}: Google didn't answer with a calendar; {GOOGLE_PRIVATE_HELP}")
+
+
 def save_settings(req):
     """{"section", "provider", "fields": {key: value}, "use": true} saves a provider's settings
     (a blank secret keeps the old one) and, with "use", makes it the section's default;
@@ -256,10 +313,11 @@ def save_settings(req):
             v = str(v or "").strip()[:500]
         if (section, p) == ("calendar", "google") and kind == "list":
             for x in v:
-                url = re.sub(r"^webcal://", "https://", x["url"])
-                if "calendar.google.com" not in url or not url.endswith(".ics"):
-                    raise SettingsError(f"{x['name']}: use the 'Secret address in iCal format' (ends in .ics)")
-                x["url"] = url
+                try:
+                    x["url"] = google_ics(x["url"])
+                except SettingsError as e:
+                    raise SettingsError(f"{x['name']}: {e}") from None
+                _check_google(x["name"], x["url"])
         if (section, p, key) == ("meshtastic", "mqtt", "area"):
             v = re.sub(r"[^A-Za-z0-9_-]", "", v)[:20]
         clean[key] = v
@@ -1059,8 +1117,8 @@ def ics_calendar(cfg, key="ics"):
     out = []
     for t, all_day, title, cal_name, _ in events[:int(c.get("max", 8))]:
         lt = t.astimezone(tz) if not all_day else t
-        out.append({"start": lt.date().isoformat() if all_day else lt.isoformat(), "date": lt.strftime("%b %-d").upper(),
-                    "time": "ALL DAY" if all_day else lt.strftime("%-I:%M %p"), "title": title, "calendar": cal_name,
+        out.append({"start": lt.date().isoformat() if all_day else lt.isoformat(), "date": f"{lt:%b} {lt.day}".upper(),
+                    "time": "ALL DAY" if all_day else f"{lt:%I:%M %p}".lstrip("0"), "title": title, "calendar": cal_name,
                     "all_day": all_day})
     return {"events": out, "warning": "; ".join(errors)[:80] if errors else None}
 
