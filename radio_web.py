@@ -89,6 +89,7 @@ from pathlib import Path
 import adsb
 import dmr_inbox
 import location
+import meshbot
 import meshcore_link
 import network
 import plan
@@ -1050,6 +1051,9 @@ def main():
     srv.daemon_threads = True
     if not platforms.IS_LINUX:
         threading.Thread(target=_restart_watch, daemon=True).start()
+    meshcore_link.LINK.bot = lambda what, ask: meshbot.answer(what, ask, status.board)
+    meshcore_link.LINK.alerts = meshbot.Alerts(meshcore_link.LINK, status.board, meshcore_link.DATA / "meshbot.json")
+    meshcore_link.LINK.alerts.start()
     meshcore_link.LINK.apply(status.load_config())      # a MeshCore node is listened to all the time, not only while a page is open
     location.first_start()      # a machine with no position yet finds one
     print(f"radio face on http://{BIND}:{PORT}/", flush=True)

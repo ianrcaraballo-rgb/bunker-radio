@@ -1445,6 +1445,22 @@ class Board:
                 "title": str(self.cfg.get("title") or "")[:32]}
 
 
+    def reading(self, section, wait=20):
+        """(data, when it was read) of a section from its default source, for the mesh chat bot: waits for a
+        fresh one, and after that long gives the last there is, or (None, 0)."""
+        self._reload()
+        want, end = self.cfg[section].get("provider") or "bunker", time.monotonic() + wait
+        if want not in providers(section, self.cfg):
+            return None, 0
+        while True:
+            with self.lock:
+                s = self._slot((section, want))
+                s["wanted"] = time.monotonic()          # the loop fetches it if it is due
+                data, at, ok = s["data"], s["at"], s["ok"]
+            if (ok and time.time() - at < EVERY[want] + 30) or time.monotonic() > end:
+                return data, at
+            time.sleep(0.5)
+
     def mesh_nodes(self, pick=""):
         """Meshtastic nodes with a position, for the radar scope, from the transport this screen's
         message tile uses (pick) or the board's default. Asking keeps that helper running."""

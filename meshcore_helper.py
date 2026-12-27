@@ -8,14 +8,16 @@ screens ask. One JSON object per line:
 
   stdin   {"id": 7, "cmd": "send", "args": {...}}          -> cmd_send() below
   stdout  {"id": 7, "ok": true, "data": ...} or {"id": 7, "ok": false, "error": "..."}
-          {"part": "link"|"device"|"channels"|"contacts"|"found"|"convs"|"notify", "data": ...}   when it changes
+          {"part": "link"|"device"|"channels"|"contacts"|"found"|"convs"|"notify"|"bot"|"botset", "data": ...}   when it changes
+          {"ask": {"conv", "idx" or "key", "who", "text", "me", "ts", "hops", "snr"}}   said in a private channel whose bot
+          is on, or by a favorite to a node that answers them (the bridge answers it: meshbot.py)
 
 It ends when stdin closes. Its one argument is the connection:
   {"connect": "usb"|"tcp", "port": "", "host": "", "tcp_port": 5000, "avoid": [...], "data": "<folder>"}
 
 Kept in the data folder: meshcore-messages.jsonl (every message, sent or received; the last line
-with an id wins) and meshcore-state.json (what has been read, which chats notify, the nodes heard
-but not added).
+with an id wins) and meshcore-state.json (what has been read, which chats notify, where
+the bot answers, the nodes heard but not added).
 Channel secrets, the node's private key and its Bluetooth PIN never go out in the parts: only the
 answers to `channel_secret` and `export_key` carry one, and the bridge gives those only to this
 machine's own screen.
@@ -50,6 +52,10 @@ MAX_FOUND = 300
 DM_BYTES, CHANNEL_BYTES = 156, 160      # the firmware's limits; a channel's include "<my name>: "
 # USB makers of LoRa boards with USB of their own, then the serial chips others use
 NATIVE_USB, SERIAL_CHIPS = {0x239A, 0x303A, 0x2886, 0x2E8A}, {0x10C4, 0x1A86}
+
+# the bot: whether it answers favorites' direct messages; its alerts (the grid, the battery at or below
+# "below" %) and the chats they go to
+BOTSET = {"dm": False, "grid": False, "battery": False, "below": 30, "to": []}
 
 out_lock = threading.Lock()
 
@@ -134,6 +140,8 @@ class Store:
         self.msgs, self.by_id, self.seq = [], {}, 0
         self.read, self.found = {}, {}
         self.notify = {}                        # conv -> "me" | "none"; the rest notify of every message
+        self.bot = []                           # the private channels (conv) where this node answers requests
+        self.botset = dict(BOTSET)
         DATA.mkdir(parents=True, exist_ok=True)
         lines = 0
         try:
@@ -165,6 +173,8 @@ class Store:
             d = json.loads(STATE.read_text())
             self.read, self.found = dict(d.get("read") or {}), dict(d.get("found") or {})
             self.notify = dict(d.get("notify") or {})
+            self.bot = [str(k) for k in d.get("bot") or []]
+            self.botset.update({k: v for k, v in (d.get("botset") or {}).items() if k in BOTSET})
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -185,7 +195,8 @@ class Store:
 
     def save_state(self):
         tmp = STATE.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"read": self.read, "found": self.found, "notify": self.notify}, ensure_ascii=False))
+        tmp.write_text(json.dumps({"read": self.read, "found": self.found, "notify": self.notify,
+                                   "bot": self.bot, "botset": self.botset}, ensure_ascii=False))
         os.replace(tmp, STATE)
 
     def add(self, conv, who, text, mine=False, **extra):
@@ -231,6 +242,7 @@ class Companion:
         self.need = set()                       # "contacts", "all_contacts", "messages", "stats"
         self.wake, self.gone = asyncio.Event(), asyncio.Event()
         self.dm_locks, self.tasks = {}, set()
+        self.caught_up = False                  # the messages the node held while nothing was connected are in
 
     # ------------------------------------------------------------ what the screens see
 
@@ -275,6 +287,12 @@ class Companion:
 
     def part_notify(self):
         return self.store.notify
+
+    def part_bot(self):
+        return self.store.bot
+
+    def part_botset(self):
+        return self.store.botset
 
     def part_contacts(self):
         now, out = time.time(), []
@@ -379,6 +397,7 @@ class Companion:
     async def session(self, mc):
         self.one_at_a_time(mc)
         self.gone.clear()
+        self.caught_up = False
         mc.set_decrypt_channel_logs(True)
         E = EventType
         for ev, fn in ((E.DISCONNECTED, self.on_gone), (E.CONTACT_MSG_RECV, self.on_dm), (E.CHANNEL_MSG_RECV, self.on_channel),
@@ -396,7 +415,7 @@ class Companion:
         await self.read_channels()
         await self.read_contacts(full=True)
         self.set_link("online")
-        self.mark("device", "channels", "contacts", "found", "convs", "notify")
+        self.mark("device", "channels", "contacts", "found", "convs", "notify", "bot", "botset")
         self.need = {"messages", "stats"}
         last = {"stats": time.monotonic(), "all_contacts": time.monotonic(), "messages": time.monotonic(), "clock": time.monotonic()}
         while not self.gone.is_set():
@@ -415,7 +434,9 @@ class Companion:
             for what in need:
                 last[what] = mono
             if "messages" in need:
-                await self.drain()
+                if await self.drain() and not self.caught_up:
+                    await asyncio.sleep(0.5)            # the last ones' events
+                    self.caught_up = True
             if "all_contacts" in need or "contacts" in need:
                 await self.read_contacts(full="all_contacts" in need)
             if "stats" in need:
@@ -495,11 +516,13 @@ class Companion:
         self.mark("contacts", "found")
 
     async def drain(self):
-        """Every message the node is holding; the events file them (on_dm, on_channel)."""
+        """Every message the node is holding; the events file them (on_dm, on_channel). True: it has no more."""
         for _ in range(500):
             r = await self.mc.commands.get_msg()
-            if r.is_error() or r.type == EventType.NO_MORE_MSGS:
-                return
+            if r.type == EventType.NO_MORE_MSGS:
+                return True
+            if r.is_error():
+                return False
 
     # ------------------------------------------------------------ what the node tells
 
@@ -527,6 +550,9 @@ class Companion:
                        hops=-1 if hops == 255 else hops, held=self.when(p.get("sender_timestamp")), **extra)
         if c:
             self.heard[c["public_key"]] = time.time()
+            if self.store.botset["dm"] and self.caught_up and c.get("flags", 0) & 1 and TYPES.get(c.get("type")) == "chat" \
+                    and p.get("txt_type", 0) == 0:
+                self.asked(p, "dm:" + p["pubkey_prefix"], who, p["text"], key=c["public_key"])
         self.mark("convs", "contacts")
 
     def on_channel(self, ev):
@@ -540,6 +566,16 @@ class Companion:
                        rssi=p.get("RSSI"), hops=-1 if hops == 255 else hops, path=p.get("path") or None,
                        held=self.when(p.get("sender_timestamp")), chan=(ch or {}).get("name"))
         self.mark("convs")
+        # the bot answers what is asked now, not what waited in the node (told by caught_up, not by the
+        # sender's clock, which may be slow), and never itself
+        if ch and ch["kind"] == "private" and ch["conv"] in self.store.bot and self.caught_up \
+                and who and who != self.device.get("name"):
+            self.asked(p, ch["conv"], who, text, idx=ch["idx"])
+
+    def asked(self, p, conv, who, text, **to):
+        hops = p.get("path_len")
+        emit({"ask": {"conv": conv, "who": who, "text": text, "me": self.device.get("name") or "", "ts": p.get("sender_timestamp"),
+                      "hops": -1 if hops == 255 else hops, "snr": p.get("SNR"), **to}})
 
     def on_advert(self, ev):
         self.heard[ev.payload["public_key"]] = time.time()
@@ -681,6 +717,40 @@ class Companion:
             self.store.notify[conv] = mode
         self.store.save_state()
         self.flush("notify", "convs")
+
+    async def cmd_bot(self, a):
+        """{"conv", "on"}: whether this node answers requests ("wx") in a private channel."""
+        ch = next((c for c in self.channels if c["conv"] == a.get("conv")), None)
+        if not isinstance(a.get("on"), bool) or not ch:
+            raise Bad("bad request")
+        if a["on"] and ch["kind"] != "private":
+            raise Bad("the bot answers in private channels only")
+        self.store.bot = [k for k in self.store.bot if k != ch["conv"]] + ([ch["conv"]] if a["on"] else [])
+        self.store.save_state()
+        self.flush("bot")
+
+    async def cmd_botset(self, a):
+        """Any of {"dm", "grid", "battery": true|false, "below": 5-95, "to": [conv, ...]} (see BOTSET). Alerts go to
+        contacts and private channels."""
+        new = dict(self.store.botset)
+        for k in ("dm", "grid", "battery"):
+            if k in a:
+                if not isinstance(a[k], bool):
+                    raise Bad("bad request")
+                new[k] = a[k]
+        if "below" in a:
+            new["below"] = integer(a["below"], 5, 95, "battery level")
+        if "to" in a:
+            may = {"dm:" + k[:12] for k, c in self.contacts.items() if TYPES.get(c.get("type")) == "chat"} | \
+                {c["conv"] for c in self.channels if c["kind"] == "private"}
+            if not isinstance(a["to"], list) or len(a["to"]) > 8 or any(x not in may for x in a["to"]):
+                raise Bad("alerts go to at most 8 contacts or private channels")
+            new["to"] = list(dict.fromkeys(a["to"]))
+        if (new["grid"] or new["battery"]) and not new["to"]:
+            raise Bad("choose who receives the alerts")
+        self.store.botset = new
+        self.store.save_state()
+        self.flush("botset")
 
     async def cmd_forget(self, a):
         """Delete a conversation's messages from this machine."""

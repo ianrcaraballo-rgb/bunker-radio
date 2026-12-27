@@ -45,6 +45,10 @@ Zadig and opens it: plug in the dongle, choose *Options > List All Devices*, pic
 - **Mesh radio:** plug in a LoRa node with MeshCore USB companion firmware and open the **MESH** tab:
   chats, nodes, map and the node's settings. On a Mac this needs Python 3.10 or newer (the one Apple
   includes is 3.9): install it from [python.org](https://www.python.org/downloads/), then run the installer again.
+- **Mesh bot:** in a private channel, turn on **BOT** and your other nodes can ask it `wx`, `power`, `grid`, `status`,
+  `ping` or `help`. **MESH > TOOLS > BOT & ALERTS** lets your favorites ask by direct message, and sends alerts when
+  the grid goes down or your battery gets low. It's all off until you turn it on; power and grid need a source set
+  up in **Settings**.
 - **First start:** it finds your location from your internet address; change it in
   **Settings > LOCATION**. The aircraft radar map is drawn for that place in a minute or two.
 - **Updates:** **Settings > UPDATES** checks this page for a newer version and installs it.

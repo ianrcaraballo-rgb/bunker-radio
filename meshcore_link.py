@@ -5,6 +5,7 @@ what it reports and passes commands to it (see the helper for both).
                                {"on": true, "connect": "usb"|"tcp", "port": "", "host": "", "tcp_port": 5000}
     LINK.state(boot, since)    the parts that changed after that revision, for the pages' polling
     LINK.call(cmd, args)       run a command and wait for its answer
+    LINK.bot = f(what, ask)    gives the chat bot's answers (meshbot.py); LINK sends them
     LINK.tile(), LINK.nodes()  the status board's tile and the radar's nodes, as the Meshtastic sources give them
 
 Only the standard library here; the helper needs the `meshcore` package.
@@ -21,6 +22,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import meshbot
+
 HERE = Path(__file__).resolve().parent
 HELPER = HERE / "meshcore_helper.py"
 VENV_PY = HERE / "venv-status" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -31,6 +34,11 @@ WINDOW_MIN = 15
 # the node's identity or a private channel
 LOCAL_ONLY = {"export_key", "import_key", "factory_reset", "set_pin"}
 SLOW = 100                  # seconds a command may take: some wait for a far node to answer
+
+
+# the chat bot: seconds before it answers (the request is still going around the repeaters), seconds in which
+# the same question in a chat gets the one answer, and answers at most in a chat in ten minutes
+BOT_WAIT, BOT_AGAIN, BOT_MOST = 3, 20, 10
 
 
 class LinkError(Exception):
@@ -55,6 +63,7 @@ class Link:
         self.boot = secrets.token_hex(4)
         self.rev, self.parts, self.revs = 0, {}, {}
         self.waiting, self.next_id = {}, 0
+        self.bot, self.alerts, self.answered = None, None, []       # [(when, chat, what, who, their timestamp)]
 
     # ---- the process
 
@@ -118,10 +127,57 @@ class Link:
         with self.lock:
             if "part" in d:
                 self._part(d["part"], d["data"])
+            elif "ask" in d:
+                self._asked(d["ask"])
             elif d.get("id") in self.waiting:
                 w = self.waiting.pop(d["id"])
                 w["reply"] = d
                 w["done"].set()
+
+    def _asked(self, ask):
+        """Something said to the bot: if it is a request, answer it (from a thread of its own)."""
+        what, now, conv = meshbot.wanted(ask["text"], ask["me"]), time.monotonic(), ask["conv"]
+        self.answered = [x for x in self.answered if now - x[0] < 600]
+        if not what or not self.bot:
+            return
+        here = [x for x in self.answered if x[1] == conv]
+        for t, _, w, who, ts in here:
+            if w == what and ((who, ts) == (ask["who"], ask["ts"])          # the same message, sent again
+                              or now - t < BOT_AGAIN and (what != "ping" or who == ask["who"] and now - t < BOT_WAIT)):
+                return
+        if len(here) >= BOT_MOST:
+            return
+        self.answered.append((now, conv, what, ask["who"], ask["ts"]))
+        threading.Thread(target=self._answer, args=(what, ask), daemon=True).start()
+
+    def _answer(self, what, ask):
+        try:
+            time.sleep(BOT_WAIT)
+            text = self.bot(what, ask)
+            with self.lock:                     # turned off meanwhile
+                on = ask["conv"] in (self.parts.get("bot") or []) if "idx" in ask else self.bot_settings().get("dm")
+            if text and on:
+                self.bot_send(ask["conv"], text)
+        except Exception as e:                  # nobody to tell: the one who asked is on the air
+            print("mesh bot:", e, flush=True)
+
+    def bot_settings(self):
+        with self.lock:
+            return dict(self.parts.get("botset") or {})
+
+    def bot_send(self, conv, text):
+        """Send to a chat by its name in the parts: a private channel or a contact, as they are now."""
+        with self.lock:
+            to = next(({"idx": c["idx"]} for c in self.parts.get("channels") or [] if c["conv"] == conv and c["kind"] == "private"), None) \
+                or next(({"key": c["key"]} for c in self.parts.get("contacts") or [] if c["conv"] == conv), None)
+        if not to:
+            raise LinkError("that chat is gone")
+        return self.call("send", {**to, "text": text}, 30)
+
+    def sent_state(self, conv, i):
+        """sending | sent | delivered | failed, or "" for a message no longer kept."""
+        found = self.call("messages", {"conv": conv, "limit": 200}, 10)["messages"]
+        return next((m.get("st") for m in found if m["id"] == i), "")
 
     def _part(self, name, data):
         self.rev += 1
@@ -178,6 +234,10 @@ class Link:
                 ch = next((c for c in self.parts.get("channels") or [] if c["idx"] == args.get("idx")), None)
             if not ch or ch["kind"] == "private":
                 raise LinkError("a private channel's key is shown only on the bunker's own screen")
+        if cmd == "alert_test":
+            if not self.alerts:
+                raise LinkError("not ready")
+            return self.alerts.test()
         return self.call(cmd, args)
 
     # ---- the status board and the radar
