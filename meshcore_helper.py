@@ -9,8 +9,8 @@ screens ask. One JSON object per line:
   stdin   {"id": 7, "cmd": "send", "args": {...}}          -> cmd_send() below
   stdout  {"id": 7, "ok": true, "data": ...} or {"id": 7, "ok": false, "error": "..."}
           {"part": "link"|"device"|"channels"|"contacts"|"found"|"convs"|"notify"|"bot"|"botset", "data": ...}   when it changes
-          {"ask": {"conv", "idx" or "key", "who", "text", "me", "ts", "hops", "snr"}}   said in a private channel whose bot
-          is on, or by a favorite to a node that answers them (the bridge answers it: meshbot.py)
+          {"ask": {"conv", "idx" or "key", "who", "text", "me", "ts", "hops", "snr"}}   said in a private channel whose bot is on,
+          or by a person the bot answers (the bridge answers it: meshbot.py)
 
 It ends when stdin closes. Its one argument is the connection:
   {"connect": "usb"|"tcp", "port": "", "host": "", "tcp_port": 5000, "avoid": [...], "data": "<folder>"}
@@ -39,6 +39,9 @@ from pathlib import Path
 
 from meshcore import EventType, MeshCore
 
+import meshbot
+import meshcontrol
+
 logging.getLogger("meshcore").setLevel(logging.CRITICAL)      # it may log message text
 
 CONF = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
@@ -53,9 +56,10 @@ DM_BYTES, CHANNEL_BYTES = 156, 160      # the firmware's limits; a channel's inc
 # USB makers of LoRa boards with USB of their own, then the serial chips others use
 NATIVE_USB, SERIAL_CHIPS = {0x239A, 0x303A, 0x2886, 0x2E8A}, {0x10C4, 0x1A86}
 
-# the bot: whether it answers favorites' direct messages; its alerts (the grid, the battery at or below
-# "below" %) and the chats they go to
-BOTSET = {"dm": False, "grid": False, "battery": False, "below": 30, "to": []}
+# the bot: the people it answers by direct message {their whole key: [words]}; the words of each channel it is
+# on in {conv: [words]} (absent: all of meshbot.INFO); what each chat is sent by itself {conv: [meshbot.ALERTS]},
+# with the battery low at "below" % and traffic told again after "quiet" minutes without any
+BOTSET = {"people": {}, "channels": {}, "alerts": {}, "below": 30, "quiet": 10}
 
 out_lock = threading.Lock()
 
@@ -141,7 +145,8 @@ class Store:
         self.read, self.found = {}, {}
         self.notify = {}                        # conv -> "me" | "none"; the rest notify of every message
         self.bot = []                           # the private channels (conv) where this node answers requests
-        self.botset = dict(BOTSET)
+        self.botset = json.loads(json.dumps(BOTSET))
+        self.old = {}                           # {"dm", "control"} of the first version: see people_from_favorites
         DATA.mkdir(parents=True, exist_ok=True)
         lines = 0
         try:
@@ -174,7 +179,12 @@ class Store:
             self.read, self.found = dict(d.get("read") or {}), dict(d.get("found") or {})
             self.notify = dict(d.get("notify") or {})
             self.bot = [str(k) for k in d.get("bot") or []]
-            self.botset.update({k: v for k, v in (d.get("botset") or {}).items() if k in BOTSET})
+            b = d.get("botset") or {}
+            self.botset.update({k: v for k, v in b.items() if k in BOTSET})
+            kinds = [k for k in ("grid", "battery") if b.get(k)]        # the first version: one list of chats for both
+            if kinds and "alerts" not in b:
+                self.botset["alerts"] = {c: list(kinds) for c in b.get("to") or []}
+            self.old = {k: b[k] for k in ("dm", "control") if b.get(k)}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -196,7 +206,7 @@ class Store:
     def save_state(self):
         tmp = STATE.with_suffix(".tmp")
         tmp.write_text(json.dumps({"read": self.read, "found": self.found, "notify": self.notify,
-                                   "bot": self.bot, "botset": self.botset}, ensure_ascii=False))
+                                   "bot": self.bot, "botset": {**self.botset, **self.old}}, ensure_ascii=False))
         os.replace(tmp, STATE)
 
     def add(self, conv, who, text, mine=False, **extra):
@@ -414,6 +424,7 @@ class Companion:
         await self.read_device()
         await self.read_channels()
         await self.read_contacts(full=True)
+        self.people_from_favorites()
         self.set_link("online")
         self.mark("device", "channels", "contacts", "found", "convs", "notify", "bot", "botset")
         self.need = {"messages", "stats"}
@@ -443,6 +454,20 @@ class Companion:
                 await self.read_stats()
             if "clock" in need:
                 await mc.commands.set_time(int(time.time()))
+
+    def people_from_favorites(self):
+        """The first version answered all favorites, and let some control the bunker: the same, as a list of people."""
+        old = self.store.old
+        if not old or not self.contacts:
+            return
+        for k, c in self.contacts.items():
+            if c.get("flags", 0) & 1 and TYPES.get(c.get("type")) == "chat":
+                words = (meshbot.INFO if old.get("dm") or k in old.get("control", []) else []) + \
+                    (meshcontrol.WORDS if k in old.get("control", []) else [])
+                if words:
+                    self.store.botset["people"].setdefault(k, words)
+        self.store.old = {}
+        self.store.save_state()
 
     def on_gone(self, ev):
         self.gone.set()
@@ -550,8 +575,7 @@ class Companion:
                        hops=-1 if hops == 255 else hops, held=self.when(p.get("sender_timestamp")), **extra)
         if c:
             self.heard[c["public_key"]] = time.time()
-            if self.store.botset["dm"] and self.caught_up and c.get("flags", 0) & 1 and TYPES.get(c.get("type")) == "chat" \
-                    and p.get("txt_type", 0) == 0:
+            if self.store.botset["people"].get(c["public_key"]) and self.caught_up and p.get("txt_type", 0) == 0:
                 self.asked(p, "dm:" + p["pubkey_prefix"], who, p["text"], key=c["public_key"])
         self.mark("convs", "contacts")
 
@@ -730,25 +754,47 @@ class Companion:
         self.flush("bot")
 
     async def cmd_botset(self, a):
-        """Any of {"dm", "grid", "battery": true|false, "below": 5-95, "to": [conv, ...]} (see BOTSET). Alerts go to
-        contacts and private channels."""
-        new = dict(self.store.botset)
-        for k in ("dm", "grid", "battery"):
-            if k in a:
-                if not isinstance(a[k], bool):
-                    raise Bad("bad request")
-                new[k] = a[k]
-        if "below" in a:
-            new["below"] = integer(a["below"], 5, 95, "battery level")
-        if "to" in a:
-            may = {"dm:" + k[:12] for k, c in self.contacts.items() if TYPES.get(c.get("type")) == "chat"} | \
-                {c["conv"] for c in self.channels if c["kind"] == "private"}
-            if not isinstance(a["to"], list) or len(a["to"]) > 8 or any(x not in may for x in a["to"]):
-                raise Bad("alerts go to at most 8 contacts or private channels")
-            new["to"] = list(dict.fromkeys(a["to"]))
-        if (new["grid"] or new["battery"]) and not new["to"]:
-            raise Bad("choose who receives the alerts")
-        self.store.botset = new
+        """Either of {"below": 5-95 %, "quiet": 1-240 minutes} (see BOTSET)."""
+        b = self.store.botset
+        self.store.botset = {**b, "below": integer(a.get("below", b["below"]), 5, 95, "battery level"),
+                             "quiet": integer(a.get("quiet", b["quiet"]), 1, 240, "quiet time")}
+        self.store.save_state()
+        self.flush("botset")
+
+    async def cmd_bot_words(self, a):
+        """{"key": contact, "words": [...], "alerts": [...]}: what a person may send the bot by direct message, and what
+        it sends them by itself. {"conv": private channel, ...}: the same for a channel, where no words turns its bot
+        off. Without "alerts" those stay as they are."""
+        words, alerts, b = a.get("words"), a.get("alerts"), json.loads(json.dumps(self.store.botset))
+        channel = str(a.get("conv") or "").startswith("ch:")
+        may = meshbot.INFO + ([] if channel else meshcontrol.WORDS)
+        if not isinstance(words, list) or any(w not in may for w in words):
+            raise Bad("a channel can't be given that" if channel and isinstance(words, list) else "bad request")
+        if alerts is not None and (not isinstance(alerts, list) or any(x not in meshbot.ALERTS for x in alerts)):
+            raise Bad("bad request")
+        words = [w for w in may if w in words]
+        if channel:
+            conv = a["conv"]
+            if not any(c["conv"] == conv and c["kind"] == "private" for c in self.channels):
+                raise Bad("the bot answers in private channels only")
+            if words:
+                b["channels"][conv] = words
+            await self.cmd_bot({"conv": conv, "on": bool(words)})
+        elif words or alerts:
+            c = self.known(a)
+            if TYPES.get(c.get("type")) != "chat":
+                raise Bad("only a person can be added")
+            conv = "dm:" + c["public_key"][:12]
+            b["people"][c["public_key"]] = words
+        else:                                   # off the list, also one no longer in the contacts
+            key = str(a.get("key"))
+            conv, alerts = "dm:" + key[:12], []
+            b["people"].pop(key, None)
+        if alerts is not None:
+            b["alerts"].pop(conv, None)
+            if alerts:
+                b["alerts"][conv] = [x for x in meshbot.ALERTS if x in alerts]
+        self.store.botset = b
         self.store.save_state()
         self.flush("botset")
 

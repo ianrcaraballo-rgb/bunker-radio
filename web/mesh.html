@@ -95,6 +95,9 @@
   .f input:not([type=checkbox]), .f select { flex: 1; width: 100%; }
   .f.chk label { width: auto; flex: 1; }
   .tools { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px; min-height: 0; }
+  #botwho { max-height: 210px; } #botwho .r { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-top: 1px solid #16261a; font-size: 12px; color: var(--phos); }
+  #botwho .r span { flex: 1; min-width: 0; } #botwho .r small { display: block; font-size: 11px; color: var(--phos-dim); } #botwho button { height: 26px; padding: 0 8px; font-size: 11px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; } .chips button { height: 38px; color: var(--silk); background: #34372d; } .chips button.on { color: #111; background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
   .bot .hd { border: 0; } .bot .hd .t { flex: 1; } .bot .hd .s { order: 1; flex: 0 0 100%; line-height: 1.5; }
   .tools .col { display: grid; gap: 8px; grid-template-rows: auto 1fr 1fr; min-height: 0; }
   .pk { font-size: 12px; } .pk td { padding: 4px 8px; }
@@ -143,7 +146,7 @@ const store = {
   set(k, v) { try { localStorage.setItem("mesh." + k, JSON.stringify(v)); } catch (e) {} },
 };
 const utf8 = s => new TextEncoder().encode(s).length;
-const S = { net: null, boot: "", rev: 0, on: false, installed: true, local: false, conf: {}, p: { link: {}, device: {}, channels: [], contacts: [], found: [], convs: {}, notify: {}, bot: [], botset: { dm: false, grid: false, battery: false, below: 30, to: [] } } };
+const S = { net: null, boot: "", rev: 0, on: false, installed: true, local: false, conf: {}, p: { link: {}, device: {}, channels: [], contacts: [], found: [], convs: {}, notify: {}, bot: [], botset: { people: {}, channels: {}, alerts: {}, below: 30, quiet: 10 } } };
 let tab = store.get("tab", "chats"), conv = store.get("conv", ""), sel = "", filter = "all", sortBy = store.get("sort", "heard"), query = "";
 let msgs = [], more = false, msgKey = "", results = {}, cli = {}, home = null, down = false;
 const online = () => S.p.link.phase === "online";
@@ -324,7 +327,7 @@ function drawHead() {
   const i = convInfo(conv);
   put($("chead"), `<button class="plain back" data-act="back">‹</button><span class="t">${esc(i.name)}</span><span class="s">${esc(i.sub)}</span>` +
     (i.gone ? "" : `<select id="notify" title="which messages count as a notification">${[["all", "🔔 ALL MESSAGES"], ["me", "@ ADDRESSED TO ME"], ["none", "🔕 NONE"]].filter(([v]) => v !== "me" || i.ch || i.c.type === "room").map(([v, t]) => `<option value="${v}"${v === (S.p.notify[conv] || "all") ? " selected" : ""}>${t}</option>`).join("")}</select>`) +
-    (i.ch && i.ch.kind === "private" ? `<button class="${S.p.bot.includes(conv) ? "on" : "plain"}" data-act="bot" title="answers wx, power, grid, status, ping and help">🤖 BOT ${S.p.bot.includes(conv) ? "ON" : "OFF"}</button>` : "") +
+    (i.ch && i.ch.kind === "private" ? `<button class="${S.p.bot.includes(conv) ? "on" : "plain"}" data-act="bot" title="answers requests in this channel; TOOLS has which">🤖 BOT ${S.p.bot.includes(conv) ? "ON" : "OFF"}</button>` : "") +
     (i.ch ? `<button class="plain" data-act="chan-share">SHARE</button><button class="plain" data-act="chan-del">REMOVE</button>` : "") +
     (i.c ? `<button class="plain" data-act="node" data-v="${i.c.key}">DETAILS</button>` : "") +
     (S.p.convs[conv] ? `<button class="plain" data-act="conv-clear">CLEAR</button>` : ""));
@@ -609,17 +612,37 @@ addEventListener("resize", () => { if (tab === "map") drawMap(); });
 let packets = [], pkN = 0, pkBusy = false, near = "", traced = "", found = "";
 function buildTools() {
   main.innerHTML = `<div class="tools"><div class="pane"><div class="hd"><span class="t">PACKETS</span><span class="s">everything the node's radio hears</span></div><div class="scroll" id="pk"></div></div>
-    <div class="col"><div class="pane bot"><div class="hd"><span class="t">🤖 BOT &amp; ALERTS</span><span class="s" id="botnow"></span><span id="bottest"></span><button data-act="botset">SET UP</button></div></div>
+    <div class="col"><div class="pane bot"><div class="hd"><span class="t">🤖 BOT &amp; ALERTS</span><span class="s" id="botnow"></span><span id="bottest"></span><button class="plain" data-act="botset">SETTINGS</button></div><div class="scroll" id="botwho"></div></div>
     <div class="pane"><div class="hd"><span class="t">WHO HEARS ME</span><span class="s"></span><button data-act="discover">ASK NOW</button></div><div class="scroll body" id="near"></div></div>
     <div class="pane"><form class="hd" id="tf"><span class="t">TRACE</span><input type="text" id="tp" placeholder="repeater keys: a1,b2,a1" style="flex:1" autocomplete="off"><button>TRACE</button></form><div class="hd"><form id="sf" style="display:flex;gap:8px;flex:1;align-items:center"><span class="t">SEARCH</span><input type="text" id="sq" placeholder="words or a name, in every chat" style="flex:1" autocomplete="off"><button>FIND</button></form></div><div class="scroll body" id="tout"></div></div></div></div>`;
   $("tf").onsubmit = e => { e.preventDefault(); doing(e.submitter, async () => { put($("tout"), "waiting for the trace…"); try { traced = `<div class="out">${traceHtml(await cmd("trace", { path: $("tp").value }))}</div>`; } catch (x) { traced = `<div class="out err">${esc(x.message)}</div>`; } put($("tout"), traced); }); };
   $("sf").onsubmit = e => { e.preventDefault(); doing(e.submitter, async () => { const d = await cmd("search", { q: $("sq").value }); put($("tout"), d.messages.map(m => `<div class="m${m.out ? " me" : ""}" data-act="conv" data-v="${esc(m.conv)}" style="cursor:pointer"><div class="h"><span class="who">${esc(m.who)}</span><span>${day(m.held || m.at)} ${hm(m.held || m.at)}</span><span>${esc(convInfo(m.conv).name)}</span></div><div class="x">${text(m.text)}</div></div>`).join("") || `<div class="empty">NOTHING FOUND</div>`); }); };
   put($("near"), near || `<div class="empty">Asks the repeaters, rooms and sensors in direct range to answer (one short transmission).</div>`); put($("tout"), traced); drawBot(); pkN = 0; packets = []; pollPackets();
 }
+const INFO = ["wx", "power", "grid", "status", "ping"], ORDERS = ["radio", "tune", "monitor", "screen", "cal", "dmr"];
+const person = k => (S.p.contacts.find(c => c.key === k) || { name: k.slice(0, 8) + " (not in your contacts)" }).name;
+const wordsOf = k => S.p.bot.includes(k) ? S.p.botset.channels[k] || INFO : [];
+function chip(b) { b.value = b.value === "1" ? "0" : "1"; b.classList.toggle("on", b.value === "1"); }
+const ALERTS = [["grid", "grid down / back"], ["battery", "battery low"], ["radio", "traffic on the radio"], ["monitor", "traffic on the monitor"], ["texts", "all DMR texts"], ["mytexts", "DMR texts to my ID"]];
+const alertsOf = k => S.p.botset.alerts[k] || [];
+/* a dialog with a button to press for each word and alert; resolves to {words, alerts}, or null */
+async function askWords(name, now, alerts, orders) {
+  const row = (list, on, p) => `<div class="chips">${list.map(([w, t]) => `<button type="button" onclick="chip(this)" data-k="${p + w}" value="${on.includes(w) ? 1 : 0}" class="${on.includes(w) ? "on" : ""}">${t}</button>`).join("")}</div>`, same = l => l.map(w => [w, w]);
+  const r = await ask({ title: name.toUpperCase(), ok: "SAVE", html: `<p><b>MAY ASK</b> ${orders ? "by direct message to this node" : "in the channel: anyone in it, and everyone there sees the answers"}. Lit = allowed; help comes with any of them.</p>${row(same(INFO), now, "w_")}` +
+    (orders ? `<p>These work the bunker, and show your calendar and DMR texts:</p>${row(same(ORDERS), now, "w_")}` : "") +
+    `<p><b>IS SENT</b> these by itself, as they happen${orders ? "" : ", for everyone in the channel to see"}:</p>${row(ALERTS, alerts, "a_")}` });
+  const on = p => Object.keys(r).filter(k => k.startsWith(p) && r[k] === "1").map(k => k.slice(2));
+  return r && { words: on("w_"), alerts: on("a_") };
+}
 function drawBot() {
-  const b = S.p.botset, on = b.grid || b.battery;
-  put($("botnow"), `Direct messages: ${b.dm ? "favorites get answers" : "off"} · Alerts: ${on ? esc([b.grid && "grid", b.battery && `battery ${b.below}%`].filter(Boolean).join(", ") + " to " + b.to.map(k => convInfo(k).name).join(", ")) : "off"}`);
-  put($("bottest"), on ? `<button class="plain" data-act="bot-test">SEND TEST</button>` : "");
+  const b = S.p.botset, any = Object.keys(b.alerts).length, name = Object.fromEntries(ALERTS);
+  const say = (w, k) => `<small>${w.length ? "asks: " + esc(w.join(", ")) : "asks: nothing"}</small>` + (alertsOf(k).length ? `<small>🔔 ${esc(alertsOf(k).map(x => name[x]).join(", "))}</small>` : "");
+  const people = [...new Set([...Object.keys(b.people), ...Object.keys(b.alerts).filter(k => k.startsWith("dm:")).map(k => (S.p.contacts.find(c => c.conv === k) || { key: Object.keys(b.people).find(p => p.startsWith(k.slice(3))) || k.slice(3) }).key)])];
+  put($("botnow"), `What each may ask, and is sent. Battery low at ${b.below}%; traffic again after ${b.quiet} min of quiet.`);
+  put($("bottest"), any ? `<button class="plain" data-act="bot-test">SEND TEST</button>` : "");
+  put($("botwho"), S.p.channels.filter(c => c.kind === "private").map(c => `<div class="r"><span>🔒 ${esc(c.name)}${say(wordsOf(c.conv), c.conv)}</span><button data-act="bot-chan" data-v="${esc(c.conv)}">EDIT</button></div>`).join("") +
+    people.map(k => `<div class="r"><span>${esc(person(k))}${say(b.people[k] || [], "dm:" + k.slice(0, 12))}</span><button data-act="bot-person" data-v="${esc(k)}">EDIT</button><button class="plain" data-act="bot-remove" data-v="${esc(k)}">REMOVE</button></div>`).join("") +
+    `<div class="r"><span><small>Someone else, by direct message</small></span><button data-act="bot-add">+ ADD</button></div>`);
 }
 async function pollPackets() {
   if (pkBusy || !$("pk")) return; pkBusy = true;
@@ -762,19 +785,30 @@ const act = {
   async "chan-del"() { const c = convInfo(conv).ch; if (await ask({ title: "REMOVE CHANNEL", text: `Remove ${c.name} from the node?${c.kind === "private" ? " To come back you will need its key: share it first if nobody else has it." : ""} Its messages stay here until you clear them.`, ok: "REMOVE", bad: true })) await cmd("channel_remove", { idx: c.idx }); },
   async bot() {
     const on = !S.p.bot.includes(conv), name = convInfo(conv).name;
-    if (on && !await ask({ title: "CHAT BOT", text: `When anyone in ${name} sends just one of these words, this node answers in the channel: wx, power, grid, status, ping, help. Everyone in the channel sees the answers. It transmits by itself while this is on.`, ok: "TURN ON" })) return;
+    if (on && !await ask({ title: "CHAT BOT", text: `When anyone in ${name} sends just one of these words, this node answers in the channel: ${(S.p.botset.channels[conv] || INFO).join(", ")}, help. Choose them in TOOLS. Everyone in the channel sees the answers. It transmits by itself while this is on.`, ok: "TURN ON" })) return;
     await cmd("bot", { conv, on }); toast(on ? "bot on: send wx from another node" : "bot off");
   },
   async botset() {
-    const b = S.p.botset, yn = [["0", "no"], ["1", "yes"]], v = x => x ? "1" : "0";
-    const who = [...S.p.contacts.filter(c => c.type === "chat" && (c.fav || b.to.includes(c.conv))), ...S.p.channels.filter(c => c.kind === "private")];
-    const r = await ask({ title: "BOT & ALERTS", ok: "SAVE", text: "Favorites can ask by direct message: wx, power, grid, status, ping, help. Alerts are sent by themselves when the grid goes down or comes back, and when the battery gets low. This node transmits by itself while any of this is on.", fields: [
-      { k: "dm", label: "Answer favorites", options: yn, value: v(b.dm) }, { k: "grid", label: "Grid alerts", options: yn, value: v(b.grid) }, { k: "battery", label: "Battery alerts", options: yn, value: v(b.battery) },
-      { k: "below", label: "Low battery at %", type: "number", value: b.below }, ...who.map((c, i) => ({ k: "to" + i, label: "Alert " + (c.kind ? "🔒 " : "") + c.name, options: yn, value: v(b.to.includes(c.conv)) }))] });
-    if (!r) return;
-    await cmd("botset", { dm: r.dm === "1", grid: r.grid === "1", battery: r.battery === "1", below: +r.below, to: who.filter((c, i) => r["to" + i] === "1").map(c => c.conv) }); toast("saved");
+    const b = S.p.botset, r = await ask({ title: "ALERT SETTINGS", ok: "SAVE", text: "Who gets which alerts is under EDIT, for each person and channel. Traffic is told once for a conversation, and again when somebody is heard after this many minutes of quiet on that frequency.", fields: [
+      { k: "below", label: "Low battery at %", type: "number", value: b.below }, { k: "quiet", label: "Minutes of quiet", type: "number", value: b.quiet }] });
+    if (r) { await cmd("botset", { below: +r.below, quiet: +r.quiet }); toast("saved"); }
   },
-  async "bot-test"() { const n = S.p.botset.to.map(k => convInfo(k).name).join(", "); if (await ask({ title: "SEND A TEST ALERT", text: `Transmits a test alert now to ${n}.`, ok: "SEND" })) { await cmd("alert_test"); toast("sent"); } },
+  async "bot-chan"(k) {
+    const r = await askWords("🔒 " + convInfo(k).name, wordsOf(k), alertsOf(k), false);
+    if (r) { await cmd("bot_words", { conv: k, ...r }); toast("saved"); }
+  },
+  async "bot-person"(k) {
+    const known = S.p.botset.people[k], conv = "dm:" + k.slice(0, 12), r = await askWords(person(k), known || (alertsOf(conv).length ? [] : ["wx"]), alertsOf(conv), true);
+    if (r) { await cmd("bot_words", { key: k, ...r }); toast(r.words.length || r.alerts.length ? "saved" : "removed"); }
+  },
+  async "bot-add"() {
+    const free = S.p.contacts.filter(c => c.type === "chat" && !S.p.botset.people[c.key]).sort((a, b) => b.fav - a.fav || a.name.localeCompare(b.name));
+    if (!free.length) return toast("everyone in your contacts is on the list");
+    const r = await ask({ title: "ADD A PERSON", text: "Someone in your contacts who may send this node requests by direct message, or get its alerts. Next you choose which.", ok: "NEXT", fields: [{ k: "key", label: "Person", options: free.map(c => [c.key, (c.fav ? "★ " : "") + c.name]) }] });
+    if (r) await act["bot-person"](r.key);
+  },
+  async "bot-remove"(k) { if (await ask({ title: "REMOVE FROM THE BOT", text: `${person(k)} will get no more answers or alerts by direct message. They stay in your contacts.`, ok: "REMOVE", bad: true })) { await cmd("bot_words", { key: k, words: [] }); toast("removed"); } },
+  async "bot-test"() { const n = Object.keys(S.p.botset.alerts).map(k => convInfo(k).name).join(", "); if (await ask({ title: "SEND A TEST ALERT", text: `Transmits a test alert now to ${n}.`, ok: "SEND" })) { await cmd("alert_test"); toast("sent"); } },
   async "conv-clear"() { if (await ask({ title: "CLEAR THIS CHAT", text: `Delete the messages of ${convInfo(conv).name} kept on this machine? They can't be brought back.`, ok: "DELETE", bad: true })) { await cmd("forget", { conv }); msgs = []; msgKey = ""; drawLog(); } },
   async import() { const r = await ask({ title: "ADD BY LINK", text: "Paste a meshcore:// link: a contact or a channel.", ok: "ADD", fields: [{ k: "link", label: "Link", ph: "meshcore://..." }] }); if (r) { const d = await cmd("import", r); toast(`${d.added} added${d.name ? ": " + d.name : ""}`); } },
   async add(k) { await cmd("contact_add", { key: k }); filter = "all"; toast("added"); build(); main.classList.add("open"); },

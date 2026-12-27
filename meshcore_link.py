@@ -6,6 +6,7 @@ what it reports and passes commands to it (see the helper for both).
     LINK.state(boot, since)    the parts that changed after that revision, for the pages' polling
     LINK.call(cmd, args)       run a command and wait for its answer
     LINK.bot = f(what, ask)    gives the chat bot's answers (meshbot.py); LINK sends them
+    LINK.control               does what the people given its words order (meshcontrol.Control)
     LINK.tile(), LINK.nodes()  the status board's tile and the radar's nodes, as the Meshtastic sources give them
 
 Only the standard library here; the helper needs the `meshcore` package.
@@ -23,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 import meshbot
+import meshcontrol
 
 HERE = Path(__file__).resolve().parent
 HELPER = HERE / "meshcore_helper.py"
@@ -63,6 +65,7 @@ class Link:
         self.boot = secrets.token_hex(4)
         self.rev, self.parts, self.revs = 0, {}, {}
         self.waiting, self.next_id = {}, 0
+        self.control = None
         self.bot, self.alerts, self.answered = None, None, []       # [(when, chat, what, who, their timestamp)]
 
     # ---- the process
@@ -134,12 +137,26 @@ class Link:
                 w["reply"] = d
                 w["done"].set()
 
+    def _words(self, ask):
+        """What whoever asked may send, as set now: a person's words, or the channel's while its bot is on."""
+        s = self.bot_settings()
+        if "key" in ask:
+            return (s.get("people") or {}).get(ask["key"]) or []
+        with self.lock:
+            on = ask["conv"] in (self.parts.get("bot") or [])
+        return [w for w in (s.get("channels") or {}).get(ask["conv"], meshbot.INFO) if w in meshbot.INFO] if on else []
+
     def _asked(self, ask):
         """Something said to the bot: if it is a request, answer it (from a thread of its own)."""
-        what, now, conv = meshbot.wanted(ask["text"], ask["me"]), time.monotonic(), ask["conv"]
-        self.answered = [x for x in self.answered if now - x[0] < 600]
-        if not what or not self.bot:
+        what, now, conv, words = meshbot.wanted(ask["text"], ask["me"]), time.monotonic(), ask["conv"], self._words(ask)
+        if not what and "key" in ask and self.control:
+            order = meshcontrol.wanted(ask["text"])
+            if order and order[0] in words:
+                threading.Thread(target=self._obey, args=(order, ask), daemon=True).start()
             return
+        if not self.bot or not words or what not in words + ["help"]:
+            return
+        self.answered = [x for x in self.answered if now - x[0] < 600]
         here = [x for x in self.answered if x[1] == conv]
         for t, _, w, who, ts in here:
             if w == what and ((who, ts) == (ask["who"], ask["ts"])          # the same message, sent again
@@ -153,13 +170,25 @@ class Link:
     def _answer(self, what, ask):
         try:
             time.sleep(BOT_WAIT)
-            text = self.bot(what, ask)
-            with self.lock:                     # turned off meanwhile
-                on = ask["conv"] in (self.parts.get("bot") or []) if "idx" in ask else self.bot_settings().get("dm")
-            if text and on:
+            text = self.bot(what, dict(ask, words=self._words(ask)))
+            words = self._words(ask)            # it may have been taken away meanwhile
+            if text and words and what in words + ["help"]:
                 self.bot_send(ask["conv"], text)
         except Exception as e:                  # nobody to tell: the one who asked is on the air
             print("mesh bot:", e, flush=True)
+
+    def _obey(self, order, ask):
+        """An order from a person given that word: done at most once, then told how it went."""
+        try:
+            no = self.control.accept(ask)
+            if no is None or order[0] not in self._words(ask):
+                return
+            text = no or self.control.answer(*order)
+            print("mesh control:", ask["who"], *order, "->", text.split(":")[0], flush=True)
+            time.sleep(1)
+            self.bot_send(ask["conv"], meshbot.short(text))
+        except Exception as e:
+            print("mesh control:", e, flush=True)
 
     def bot_settings(self):
         with self.lock:

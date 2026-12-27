@@ -90,6 +90,7 @@ import adsb
 import dmr_inbox
 import location
 import meshbot
+import meshcontrol
 import meshcore_link
 import network
 import plan
@@ -641,6 +642,80 @@ def send_command(cmd):
         s.sendall((json.dumps(cmd) + "\n").encode())
 
 
+def radio_state(until=None, wait=4):
+    """What the radio says it is doing: the first state it sends, or the first that until(state) likes
+    (after `wait` seconds, the last one). OSError when it isn't running."""
+    end, last, buf = time.monotonic() + wait, None, b""
+    with socket.create_connection(CONTROL, timeout=2) as s:
+        s.settimeout(1)
+        while time.monotonic() < end:
+            try:
+                chunk = s.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            *lines, buf = (buf + chunk).split(b"\n")
+            for line in lines:
+                last = json.loads(line)
+                if until is None or until(last):
+                    return last
+    if last is None:
+        raise OSError("no state from the radio")
+    return last
+
+
+class MeshOps:
+    """What meshcontrol.py works the bunker with."""
+    modes, limits = MODES, (500_000, 1_766_000_000)
+    command, radio = staticmethod(send_command), staticmethod(radio_state)
+    groups, texts, board = staticmethod(plan.load_groups), staticmethod(dmr_inbox.messages), staticmethod(status.board)
+    power, has_screen = POWER.switch, staticmethod(Screen.can)
+
+    @staticmethod
+    def radio_states():
+        """Each state the radio sends (None when it has been quiet), until it stops."""
+        buf = b""
+        try:
+            with socket.create_connection(CONTROL, timeout=2) as s:
+                while True:
+                    try:
+                        chunk = s.recv(65536)
+                    except socket.timeout:
+                        yield None
+                        continue
+                    if not chunk:
+                        return
+                    *lines, buf = (buf + chunk).split(b"\n")
+                    for line in lines:
+                        yield json.loads(line)
+        except OSError:
+            return
+
+    @staticmethod
+    def powered():
+        return POWER.state()["radio"]
+
+    @staticmethod
+    def monitor(on):
+        monitor_save({"on": on})
+
+    @staticmethod
+    def monitoring():
+        return monitor_config(), monitor_status()
+
+    @staticmethod
+    def screen(on=None):
+        return SCREEN.state() if on is None else SCREEN.set(on)
+
+    monitor_state = staticmethod(monitor_status)
+
+    @staticmethod
+    def channel(freq, mode):
+        """The name of the preset there, or "": the radio forgets it when it restarts."""
+        return next((p.name for ps in plan.load_groups().values() for p in ps if (p.freq, p.mode) == (freq, mode)), "")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "BunkerRadioWeb/1"
 
@@ -1052,8 +1127,9 @@ def main():
     if not platforms.IS_LINUX:
         threading.Thread(target=_restart_watch, daemon=True).start()
     meshcore_link.LINK.bot = lambda what, ask: meshbot.answer(what, ask, status.board)
-    meshcore_link.LINK.alerts = meshbot.Alerts(meshcore_link.LINK, status.board, meshcore_link.DATA / "meshbot.json")
+    meshcore_link.LINK.alerts = meshbot.Alerts(meshcore_link.LINK, status.board, meshcore_link.DATA / "meshbot.json", MeshOps)
     meshcore_link.LINK.alerts.start()
+    meshcore_link.LINK.control = meshcontrol.Control(MeshOps, meshcore_link.DATA / "meshbot-control.json")
     meshcore_link.LINK.apply(status.load_config())      # a MeshCore node is listened to all the time, not only while a page is open
     location.first_start()      # a machine with no position yet finds one
     print(f"radio face on http://{BIND}:{PORT}/", flush=True)

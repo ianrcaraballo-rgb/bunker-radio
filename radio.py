@@ -841,6 +841,7 @@ class Core:
         self.label = ""
         self.level = 0.0
         self.state = "RX"
+        self.hearing = False        # the squelch is open: somebody is on
         self.entry = ""
         self.need_tune = True
         self.skipped = {}
@@ -1222,7 +1223,7 @@ class Core:
             self.last_broadcast = now
             band = band_for(self.freq)
             self.control.broadcast({
-                "state": self.state, "freq": int(freq), "mode": self.mode, "level": round(float(self.level), 1),
+                "state": self.state, "open": self.hearing and self.state in ("RX", "HOLD"), "freq": int(freq), "mode": self.mode, "level": round(float(self.level), 1),
                 "squelch": self.squelch(), "label": label, "group": self.group,
                 "band": band.name if band else "VFO", "step": self.step, "scan": self.scan is not None, "gain": self.shown_gain(),
                 "muted": self.cfg["muted"], "volume": self.cfg["volume"], "noise_filter": self.cfg["noise_filter"],
@@ -1492,7 +1493,7 @@ class Core:
         dcs_detector = dsp.DcsDetector(dcs) if dcs else None
         squelched = bool(tones)
         tone_at = 0.0
-        self.state = "HOLD" if holding else "RX"
+        self.state, self.hearing = "HOLD" if holding else "RX", False
         start = last_active = check_start = time.monotonic()
         checking_birdie = holding and not tones    # a matched tone or code proves a real station
         am_audio, floor_sum = [], 0.0
@@ -1559,6 +1560,7 @@ class Core:
                 open_ = open_ and now - tone_at <= TONE_HANG
             if decoder and (decoder.voice_active() or decoder.sync_active()):
                 open_ = True        # dsd-neo recognises the signal: a real call, however weak it reads
+            self.hearing = open_
             if open_:
                 last_active = now
                 ever_open = True
