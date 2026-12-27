@@ -11,7 +11,18 @@
   html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden;
     font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; }
   .console { height: 100%; display: grid; grid-template-rows: 2fr 1fr; }
-  .upper { display: grid; grid-template-columns: repeat(var(--n, 2), 1fr); gap: 10px; padding: 10px 10px 0; min-height: 0; }
+  .top { display: flex; flex-direction: column; min-height: 0; }
+  .views { display: flex; gap: 6px; padding: 5px 10px 0; }
+  .views button { height: 25px; padding: 0 16px; border: 0; border-radius: 6px 6px 0 0; cursor: pointer; background: #16170f; color: var(--silk);
+    font: 700 12px "DejaVu Sans Mono", monospace; letter-spacing: 2px; }
+  .views button.on { background: var(--frame); color: #ffb000; }
+  .views span { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--phos); color: #061006; letter-spacing: 0; }
+  .views span.dm { background: #ff4b3a; color: #fff; }
+  .area { flex: 1; min-height: 0; position: relative; display: grid; }
+  /* the MESH tab lies over the displays, which keep running underneath */
+  .mesh { position: absolute; inset: 0 10px; border: 2px solid var(--frame); border-radius: 0 14px 14px 14px; overflow: hidden; background: #0b0c08; z-index: 5; }
+  .mesh[hidden] { display: none; }
+  .upper { display: grid; grid-template-columns: repeat(var(--n, 2), 1fr); gap: 10px; padding: 0 10px; min-height: 0; }
   .slot { border: 2px solid var(--frame); border-radius: 14px; position: relative; overflow: hidden;
     background:
       linear-gradient(rgba(63,138,50,.07) 1px, transparent 1px) 0 0 / 40px 40px,
@@ -26,7 +37,10 @@
 </head>
 <body>
 <div class="console">
-  <div class="upper" id="upper"></div>
+  <div class="top">
+    <div class="views"><button id="vDash" class="on">DASHBOARD</button><button id="vMesh">MESH</button></div>
+    <div class="area"><div class="upper" id="upper"></div><div class="mesh" id="mesh" hidden></div></div>
+  </div>
   <iframe src="/radio" title="Radio"></iframe>
 </div>
 <div class="settings" id="settings" hidden></div>
@@ -48,6 +62,21 @@ function loadLayout() {
   fetch("/layout").then(r => r.json()).then(l => show(l.panels)).catch(() => show(["/adsb", "/status"]));
 }
 loadLayout();
+// the MESH tab (/mesh): loaded the first time it is opened, then kept
+const mesh = document.getElementById("mesh"), vDash = document.getElementById("vDash"), vMesh = document.getElementById("vMesh");
+function view(m) {
+  if (m && !mesh.firstChild) mesh.innerHTML = '<iframe src="/mesh" title="Mesh"></iframe>';
+  mesh.hidden = !m; vMesh.classList.toggle("on", m); vDash.classList.toggle("on", !m);
+}
+vDash.onclick = () => view(false); vMesh.onclick = () => view(true);
+async function badge() {
+  try {
+    const b = await (await fetch("/mesh/badge", { cache: "no-store" })).json();
+    vMesh.innerHTML = "MESH" + (b.unread ? `<span class="${b.direct ? "dm" : ""}">${Number(b.unread)}</span>` : "");
+  } catch (e) {}
+  setTimeout(badge, 4000);
+}
+badge();
 // any display (or the radio face) can open the settings page; closing it reloads the displays
 const settings = document.getElementById("settings");
 addEventListener("message", e => {

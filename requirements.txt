@@ -3,4 +3,5 @@ scipy
 sounddevice
 zeroconf
 pyserial
+meshcore>=2.3.25,<3; python_version >= "3.10"
 tzdata; sys_platform == "win32"

@@ -31,8 +31,11 @@ if ! xcode-select -p > /dev/null 2>&1; then
     exit 1
 fi
 PY=""
-for p in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
-    if [ -x "$p" ] && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2> /dev/null; then PY="$p"; break; fi
+# 3.10 or newer if there is one (MeshCore needs it); Apple's own 3.9 runs everything else
+for min in 10 9; do
+    for p in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
+        if [ -z "$PY" ] && [ -x "$p" ] && "$p" -c "import sys; sys.exit(sys.version_info < (3, $min))" 2> /dev/null; then PY="$p"; fi
+    done
 done
 [ -n "$PY" ] || { echo "No Python 3.9 or newer found."; exit 1; }
 echo "using $PY ($("$PY" --version))"
@@ -73,6 +76,11 @@ print("release", c["sha"][:7], "-", c["commit"]["message"].splitlines()[0])
 EOF
 
 say "Python packages (a few minutes the first time)"
+# a newer Python was installed since: start its packages afresh
+if [ -x "$DEST/venv/bin/python" ] && "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 10))' &&
+   ! "$DEST/venv/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2> /dev/null; then
+    rm -rf "$DEST/venv"
+fi
 [ -x "$DEST/venv/bin/python" ] || "$PY" -m venv "$DEST/venv"
 "$DEST/venv/bin/python" -m pip install -q --disable-pip-version-check --upgrade pip
 "$DEST/venv/bin/python" -m pip install -q --disable-pip-version-check -r "$DEST/requirements.txt"

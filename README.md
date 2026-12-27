@@ -42,6 +42,9 @@ Zadig and opens it: plug in the dongle, choose *Options > List All Devices*, pic
   <http://localhost:8092> in a browser.
 - **On the phone:** install the Bunker Radio app, be on the same Wi-Fi, and it finds the computer by
   itself (or type the computer's address).
+- **Mesh radio:** plug in a LoRa node with MeshCore USB companion firmware and open the **MESH** tab:
+  chats, nodes, map and the node's settings. On a Mac this needs Python 3.10 or newer (the one Apple
+  includes is 3.9): install it from [python.org](https://www.python.org/downloads/), then run the installer again.
 - **First start:** it finds your location from your internet address; change it in
   **Settings > LOCATION**. The aircraft radar map is drawn for that place in a minute or two.
 - **Updates:** **Settings > UPDATES** checks this page for a newer version and installs it.

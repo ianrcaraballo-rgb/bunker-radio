@@ -114,6 +114,8 @@ def find_node_port():
     import glob
     import meshtastic.util
     ftdi = {os.path.realpath(p) for p in glob.glob("/dev/serial/by-id/*FTDI*")}
+    if CONF.get("avoid"):               # the MeshCore node's
+        ftdi.add(os.path.realpath(CONF["avoid"]))
     ports = [p for p in meshtastic.util.findPorts(True) if os.path.realpath(p) not in ftdi]
     return ports[0] if ports else None
 

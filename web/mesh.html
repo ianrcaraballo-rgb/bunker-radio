@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesh</title>
+<style>
+  /* The MESH tab: over the console's upper displays (the radio face stays below), in the uConsole's
+     MESH view, or on its own on a phone. MeshCore: chats, nodes, map, tools and the node's settings,
+     through /mesh/core (meshcore_link.py). Meshtastic: its messages and nodes, to read. */
+  :root { --silk: #c9cdb4; --silk-dim: #8a8f78; --lcd: #0a160a; --phos: #8dff6e; --phos-dim: #4f9a40;
+    --amber: #ffb000; --red: #ff4b3a; --line: #2b2f22; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0c08; color: var(--silk); overflow: hidden;
+    font: 13px "DejaVu Sans Mono", "Liberation Mono", monospace; }
+  .app { height: 100%; display: flex; flex-direction: column; background: linear-gradient(180deg, #24261d, #14150f); }
+  [hidden] { display: none !important; }
+  button { height: 34px; padding: 0 12px; border-radius: 6px; border: 0; cursor: pointer; white-space: nowrap;
+    font: 700 12px "DejaVu Sans Mono", monospace; letter-spacing: 1px; color: #111;
+    background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  button.plain { color: var(--silk); background: #34372d; }
+  button.bad { color: #fff; background: linear-gradient(180deg, #d0492f, #8e2415); }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, input:focus, select:focus { outline: 1px solid var(--amber); }
+  input, select { height: 34px; padding: 0 9px; border-radius: 6px; border: 1px solid #3a3d31; min-width: 0;
+    background: #0d0e0a; color: var(--phos); font: 14px "DejaVu Sans Mono", monospace; outline: none; }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--amber); }
+  /* bar */
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 2px solid #0d0e0a; flex-wrap: wrap; }
+  .net { display: flex; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px #0d0e0a; }
+  .net button { border-radius: 0; color: var(--silk-dim); background: #0d0e0a; }
+  .net button.on { color: #111; background: linear-gradient(180deg, #ffcf55, var(--amber) 50%, #c98a00); }
+  .tabs { display: flex; gap: 4px; margin-left: 8px; flex-wrap: wrap; }
+  .tabs button { background: none; color: var(--silk-dim); border-bottom: 2px solid transparent; border-radius: 0; padding: 0 10px; }
+  .tabs button.on { color: var(--phos); border-color: var(--phos); }
+  .pill { display: inline-block; min-width: 18px; padding: 0 5px; line-height: 16px; border-radius: 9px; font-size: 11px; text-align: center;
+    background: var(--phos-dim); color: #061006; letter-spacing: 0; font-weight: 700; }
+  .pill.dm { background: var(--red); color: #fff; }
+  .state { margin-left: auto; font-size: 12px; color: var(--silk-dim); text-align: right; }
+  .state b { color: var(--silk); } .state .up { color: var(--phos); } .state .down { color: var(--red); }
+  .view { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 8px; }
+  .pane { background: var(--lcd); border-radius: 8px; box-shadow: inset 0 0 0 1px #050a05; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+  .scroll { overflow-y: auto; min-height: 0; flex: 1; }
+  .scroll, .cards { scrollbar-color: #34372d transparent; scrollbar-width: thin; }
+  .empty { color: var(--phos-dim); text-align: center; padding: 24px 14px; line-height: 1.6; }
+  h2 { margin: 0; font-size: 12px; letter-spacing: 2px; color: var(--silk-dim); font-weight: 700; }
+  /* chats */
+  .convs { width: 300px; flex: none; }
+  .cv { display: block; width: 100%; height: auto; text-align: left; padding: 8px 10px; background: none; border-radius: 0; border-bottom: 1px solid #16261a;
+    color: var(--phos); letter-spacing: 0; font-weight: 400; }
+  .cv.on { background: #16301a; }
+  .cv .a { display: flex; gap: 6px; font-size: 13px; font-weight: 700; } .cv .a .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .cv .b { font-size: 11px; color: var(--phos-dim); overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+  .grp { padding: 9px 10px 4px; display: flex; justify-content: space-between; align-items: center; }
+  .grp button { height: 24px; padding: 0 8px; font-size: 11px; }
+  .chat { flex: 1; }
+  .hd { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #16261a; flex-wrap: wrap; }
+  .hd .t { font-size: 15px; font-weight: 700; color: var(--phos); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hd .s { font-size: 11px; color: var(--phos-dim); flex: 1; min-width: 60px; }
+  .hd button { height: 28px; font-size: 11px; }
+  .log { padding: 6px 12px; }
+  .m { padding: 5px 0; max-width: 1000px; }
+  .m .h { display: flex; gap: 10px; font-size: 11px; color: var(--phos-dim); }
+  .m .who { color: var(--amber); font-weight: 700; cursor: pointer; } .m.me .who { color: #7fd0ff; cursor: default; }
+  .m .x { font-size: 15px; color: var(--phos); white-space: pre-wrap; word-break: break-word; margin-top: 1px; }
+  .m.me .x { color: #bfe6ff; } .m .x i { font-style: normal; background: #5a4a00; color: #ffe9a8; border-radius: 3px; padding: 0 3px; }
+  .m .fail { color: var(--red); cursor: pointer; text-decoration: underline; } .m .good { color: var(--phos); }
+  .day { text-align: center; font-size: 11px; color: var(--silk-dim); padding: 8px 0 2px; }
+  .send { display: flex; gap: 8px; padding: 8px; border-top: 1px solid #16261a; align-items: center; }
+  .send input { flex: 1; height: 40px; font-size: 16px; } .send button { height: 40px; } .send small { width: 40px; text-align: right; color: var(--phos-dim); }
+  .send small.over { color: var(--red); }
+  /* nodes */
+  .list { flex: 1; }
+  .find { display: flex; gap: 6px; padding: 8px; flex-wrap: wrap; } .find input { flex: 1; min-width: 120px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { position: sticky; top: 0; background: #0f1f0f; color: var(--silk-dim); font-size: 11px; letter-spacing: 1px; text-align: left; padding: 6px 8px; cursor: pointer; white-space: nowrap; z-index: 1; }
+  td { padding: 7px 8px; border-bottom: 1px solid #16261a; color: var(--phos); white-space: nowrap; }
+  td.nm { font-weight: 700; max-width: 260px; overflow: hidden; text-overflow: ellipsis; } td.r, th.r { text-align: right; }
+  tr.row { cursor: pointer; } tr.row.on { background: #16301a; } tr.old td { color: var(--phos-dim); }
+  .ty { color: var(--silk-dim); font-size: 11px; } .star { color: var(--amber); }
+  .detail { width: 440px; flex: none; }
+  .body { padding: 10px 12px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; margin: 6px 0 10px; }
+  .kv span { color: var(--silk-dim); } .kv b { font-weight: 400; color: var(--phos); word-break: break-word; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; } .acts button { height: 32px; font-size: 11px; padding: 0 10px; }
+  .out { background: #061006; border-radius: 6px; padding: 8px 10px; margin: 8px 0; font-size: 12px; color: var(--phos); white-space: pre-wrap; word-break: break-word; }
+  .out.err { color: var(--red); } .out .kv { margin: 0; }
+  /* cards */
+  .cards { flex: 1; overflow-y: auto; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-content: start; }
+  .card { background: #1b1d15; border-radius: 8px; padding: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+  .card h2 { margin-bottom: 10px; } .card p { font-size: 11px; line-height: 1.5; color: var(--silk-dim); margin: 6px 0; }
+  .f { display: flex; align-items: center; gap: 8px; margin: 6px 0; min-height: 34px; } .f label { width: 132px; flex: none; font-size: 12px; color: var(--silk-dim); }
+  .f input:not([type=checkbox]), .f select { flex: 1; width: 100%; }
+  .f.chk label { width: auto; flex: 1; }
+  .tools { flex: 1; display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px; min-height: 0; }
+  .tools .col { display: grid; gap: 8px; grid-template-rows: 1fr 1fr; min-height: 0; }
+  .pk { font-size: 12px; } .pk td { padding: 4px 8px; }
+  #map { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  .mapbar { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; }
+  /* dialog and toast */
+  .veil { position: fixed; inset: 0; background: rgba(4,5,3,.8); display: flex; align-items: center; justify-content: center; padding: 10px; z-index: 20; }
+  .dlg { width: min(520px, 100%); max-height: 100%; overflow-y: auto; padding: 16px; border-radius: 10px;
+    background: linear-gradient(180deg, #24261d, #14150f); box-shadow: 0 0 0 2px #0d0e0a, 0 10px 30px rgba(0,0,0,.8); }
+  .dlg p { line-height: 1.5; font-size: 13px; margin: 10px 0; word-break: break-word; } .dlg .acts { justify-content: flex-end; margin-top: 14px; }
+  .dlg svg { width: min(270px, 60vh); display: block; margin: 10px auto; border-radius: 6px; } .dlg .mono { font-size: 11px; color: var(--phos); user-select: all; }
+  .toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 9px 16px; border-radius: 6px; background: #34372d;
+    color: var(--silk); z-index: 30; max-width: 92%; box-shadow: 0 4px 18px rgba(0,0,0,.7); } .toast.err { background: #7c2315; color: #fff; }
+  .back { display: none; }
+  @media (max-width: 1100px) { .detail { width: 380px; } .convs { width: 240px; } .hide-m { display: none; } }
+  @media (max-width: 760px) {
+    .view.split > .pane { width: 100%; flex: 1; } .view.split:not(.open) > .pane:last-child { display: none; } .view.split.open > .pane:first-child { display: none; }
+    .back { display: inline-block; } .tools { display: block; overflow-y: auto; } .tools .pane { height: 60vh; margin-bottom: 8px; } .tools .col { display: block; }
+    .state { width: 100%; margin: 0; text-align: left; } .tabs { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="bar">
+    <div class="net"><button data-act="net" data-v="meshtastic" id="nMt">MESHTASTIC</button><button data-act="net" data-v="meshcore" id="nMc">MESHCORE</button></div>
+    <div class="tabs" id="tabs"></div>
+    <div class="state" id="state"></div>
+  </div>
+  <div id="main" class="view"></div>
+</div>
+<div id="dlg" class="veil" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/qr.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), main = $("main");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("mesh." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("mesh." + k, JSON.stringify(v)); } catch (e) {} },
+};
+const utf8 = s => new TextEncoder().encode(s).length;
+const S = { net: null, boot: "", rev: 0, on: false, installed: true, local: false, conf: {}, p: { link: {}, device: {}, channels: [], contacts: [], found: [], convs: {} } };
+let tab = store.get("tab", "chats"), conv = store.get("conv", ""), sel = "", filter = "all", sortBy = store.get("sort", "heard"), query = "";
+let msgs = [], more = false, msgKey = "", results = {}, cli = {}, home = null, down = false;
+const online = () => S.p.link.phase === "online";
+const dev = () => S.p.device || {};
+
+/* ---------- small helpers ---------- */
+function ago(t) {
+  if (!t) return "never";
+  const s = Math.max(0, Date.now() / 1000 - t);
+  return s < 60 ? "now" : s < 3600 ? `${s / 60 | 0} min` : s < 86400 ? `${s / 3600 | 0} h` : `${s / 86400 | 0} d`;
+}
+const hm = t => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const day = t => new Date(t * 1000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }).toUpperCase();
+const dur = s => s >= 86400 ? `${s / 86400 | 0} d ${s % 86400 / 3600 | 0} h` : s >= 3600 ? `${s / 3600 | 0} h ${s % 3600 / 60 | 0} min` : `${s / 60 | 0} min`;
+const TYPE = { chat: "CHAT", repeater: "REPEATER", room: "ROOM", sensor: "SENSOR" };
+function here() { const d = dev(); return d.lat || d.lon ? { lat: d.lat, lon: d.lon } : home; }
+function dist(n) {
+  const h = here(); if (!h || !n.lat) return null;
+  const r = Math.PI / 180, a = Math.sin((n.lat - h.lat) * r / 2) ** 2 + Math.cos(h.lat * r) * Math.cos(n.lat * r) * Math.sin((n.lon - h.lon) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(a));
+}
+const far = km => km === null ? "" : `${(km * 0.6214).toFixed(km < 16 ? 1 : 0)} mi`;
+const hops = n => n < 0 ? "FLOOD" : n === 0 ? "DIRECT" : `${n} HOP${n > 1 ? "S" : ""}`;
+const nameOf = h => { const c = S.p.contacts.filter(c => c.key.startsWith(h) && c.type === "repeater"); return c.length === 1 ? c[0].name : ""; };
+const way = p => p.length ? p.map(h => nameOf(h) ? `${esc(nameOf(h))} (${esc(h)})` : esc(h)).join(" → ") : "direct";
+function toast(t, bad) {
+  const el = $("toast"); el.textContent = t; el.className = "toast" + (bad ? " err" : ""); el.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, bad ? 6000 : 2500);
+}
+async function post(url, body) {
+  let r;
+  try { r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+  catch (e) { throw new Error("the bridge is not answering"); }
+  const d = await r.json().catch(() => ({}));
+  if (!d.ok) throw new Error(d.error || "failed");
+  return d.data;
+}
+const cmd = (c, args = {}) => post("/mesh/core", { cmd: c, args });
+/* a dialog: fields [{k, label, type, value, options, ph}]; resolves to their values, or null */
+function ask(o) {
+  return new Promise(done => {
+    const d = $("dlg");
+    d.innerHTML = `<div class="dlg"><h2>${esc(o.title)}</h2>${o.html || ""}${o.text ? `<p>${esc(o.text)}</p>` : ""}` +
+      (o.fields || []).map(f => `<div class="f"><label>${esc(f.label)}</label>` + (f.options
+        ? `<select data-k="${f.k}">${f.options.map(([v, t]) => `<option value="${esc(v)}"${v === f.value ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`
+        : `<input data-k="${f.k}" type="${f.type || "text"}" value="${esc(f.value)}" placeholder="${esc(f.ph)}" autocomplete="off">`) + `</div>`).join("") +
+      `<div class="acts">${o.ok === null ? "" : `<button class="plain" data-x>CANCEL</button>`}<button class="${o.bad ? "bad" : ""}" data-ok>${esc(o.ok || "CLOSE")}</button></div></div>`;
+    d.hidden = false;
+    const end = v => { d.hidden = true; d.innerHTML = ""; removeEventListener("keydown", key); done(v); };
+    const ok = () => end(Object.fromEntries([...d.querySelectorAll("[data-k]")].map(e => [e.dataset.k, e.value])));
+    const key = e => { if (e.key === "Escape") end(null); if (e.key === "Enter" && d.contains(e.target) && e.target.tagName === "INPUT") ok(); };
+    addEventListener("keydown", key);
+    d.querySelector("[data-ok]").onclick = ok;
+    const x = d.querySelector("[data-x]"); if (x) x.onclick = () => end(null);
+    const first = d.querySelector("input"); if (first) first.focus();
+  });
+}
+async function doing(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { return await fn(); } catch (e) { toast(e.message, true); } finally { if (btn && btn.isConnected) btn.disabled = false; }
+}
+/* put html in place only when it changed, so scrolling and typing are left alone */
+function put(el, html) { if (el && el._h !== html) { const t = el.scrollTop; el.innerHTML = html; el._h = html; el.scrollTop = t; return true; } return false; }
+
+/* ---------- data ---------- */
+async function poll() {
+  if (!document.hidden && innerWidth > 0) {
+    try {
+      const r = await fetch(`/mesh/core?boot=${S.boot}&since=${S.rev}`, { cache: "no-store" }), d = await r.json();
+      const first = S.net === null;
+      down = false; S.boot = d.boot; S.rev = d.rev; S.on = d.on; S.installed = d.installed; S.local = d.local; S.conf = d.conf;
+      Object.assign(S.p, d.parts);
+      if (first) { S.net = store.get("net", d.tab === "meshcore" || d.on ? "meshcore" : "meshtastic"); build(); }
+      else if (Object.keys(d.parts).length) refresh(d.parts);
+      if (S.net === "meshcore" && tab === "tools") pollPackets();
+    } catch (e) { down = true; }
+    drawState();
+  }
+  setTimeout(poll, 1200);
+}
+fetch("/location").then(r => r.json()).then(l => { if (l && l.lat) home = { lat: l.lat, lon: l.lon }; else if (l && l.home) home = l.home; }).catch(() => {});
+
+function refresh(parts) {
+  if (S.net !== "meshcore") return drawTabs();
+  if (parts.link && gate() !== main.dataset.gate) return build();
+  if (gate()) return;
+  drawTabs();
+  if (tab === "chats") { drawConvs(); drawHead(); if (parts.convs || parts.contacts) loadMsgs(); }
+  if (tab === "nodes") { drawNodes(); drawDetail(); }
+  if (tab === "map") drawMap();
+  if (tab === "mine" && parts.device) drawMine(false);
+}
+
+/* ---------- frame ---------- */
+const TABS = [["chats", "CHATS"], ["nodes", "NODES"], ["map", "MAP"], ["tools", "TOOLS"], ["mine", "MY NODE"]];
+function unread() { let n = 0, dm = 0; for (const [k, c] of Object.entries(S.p.convs)) { n += c.unread; if (k.startsWith("dm:")) dm += c.unread; } return [n, dm]; }
+function drawTabs() {
+  $("nMt").classList.toggle("on", S.net === "meshtastic"); $("nMc").classList.toggle("on", S.net === "meshcore");
+  if (S.net !== "meshcore" || gate()) return put($("tabs"), "");
+  const [n, dm] = unread();
+  put($("tabs"), TABS.map(([id, t]) => `<button data-act="tab" data-v="${id}" class="${id === tab ? "on" : ""}">${t}${id === "chats" && n ? ` <span class="pill${dm ? " dm" : ""}">${n}</span>` : ""}</button>`).join(""));
+}
+function drawState() {
+  let h = "";
+  if (down) h = `<span class="down">BRIDGE DOWN</span>`;
+  else if (S.net === "meshcore" && S.on) {
+    const d = dev(), s = d.stats || {}, l = S.p.link;
+    const bat = s.level ? `BAT ${Math.max(0, Math.min(100, Math.round((s.level - 3300) / 9)))}% · ` : "";
+    h = online() ? `<b>${esc(d.name)}</b> · ${bat}${d.freq} MHz · SF${d.sf} · NOISE ${s.noise_floor ?? "--"} · <span class="up">● ONLINE</span>`
+      : `<span class="down">● ${esc((l.error || l.phase || "").toUpperCase())}</span>`;
+  }
+  put($("state"), h);
+}
+/* what stands in the way of the MeshCore views: "off", "wait" or "" */
+function gate() { return !S.on ? "off" : !dev().key ? "wait" : ""; }
+function build() {
+  main.className = "view"; main._h = null; main.dataset.gate = S.net === "meshcore" ? gate() : ""; msgKey = "";
+  drawTabs(); drawState();
+  if (S.net === "meshtastic") return buildMt();
+  if (gate()) return buildGate();
+  ({ chats: buildChats, nodes: buildNodes, map: buildMap, tools: buildTools, mine: () => drawMine(true) })[tab]();
+}
+function connFields() {
+  const c = S.conf;
+  return `<div class="f"><label>Connected by</label><select id="cHow"><option value="usb"${c.connect !== "tcp" ? " selected" : ""}>USB cable</option><option value="tcp"${c.connect === "tcp" ? " selected" : ""}>Network (Wi-Fi node)</option></select></div>` +
+    `<div class="f" data-for="usb"><label>USB port</label><input id="cPort" value="${esc(c.port)}" placeholder="found by itself"></div>` +
+    `<div class="f" data-for="tcp"><label>Address</label><input id="cHost" value="${esc(c.host)}" placeholder="192.168.1.50"></div>` +
+    `<div class="f" data-for="tcp"><label>Port</label><input id="cTcp" value="${esc(c.tcp_port)}" inputmode="numeric"></div>`;
+}
+function showConn() { const h = $("cHow"); if (h) for (const e of main.querySelectorAll("[data-for]")) e.hidden = e.dataset.for !== h.value; }
+function buildGate() {
+  const l = S.p.link;
+  main.innerHTML = `<div class="cards"><div class="card"><h2>MESHCORE NODE</h2>` + (!S.installed
+    ? `<p>The MeshCore package is not installed on this machine. On a bunker (Linux), run: bash deploy/install-status-venv.sh. On a Mac or a PC it needs Python 3.10 or newer: install it from python.org, then run the Bunker Radio installer again.</p>`
+    : S.on ? `<p>${esc(l.phase === "connecting" || !l.error ? "Connecting to the node..." : "Not connected: " + l.error)}</p>${connFields()}<div class="acts"><button data-act="connect">TRY AGAIN</button><button class="plain" data-act="disconnect">TURN OFF</button></div>`
+      : `<p>Plug a LoRa node with MeshCore <b>USB companion</b> firmware into this machine, or use a Wi-Fi companion by its address. The bunker then stays connected to it and keeps every message.</p>` +
+        `<p>A node talks to one app at a time: while the bunker is using it, a phone or computer can't be connected to it as well.</p>${connFields()}<div class="acts"><button data-act="connect">CONNECT</button></div>`) + `</div></div>`;
+  showConn();
+}
+
+/* ---------- chats ---------- */
+function convInfo(k) {
+  const ch = S.p.channels.find(c => c.conv === k);
+  if (ch) return { name: ch.name, ch, sub: ch.kind === "private" ? "PRIVATE CHANNEL" : ch.kind === "public" ? "PUBLIC CHANNEL" : "HASHTAG CHANNEL" };
+  const c = S.p.contacts.find(c => c.conv === k);
+  if (c) return { name: c.name, c, sub: `${TYPE[c.type]} · ${hops(c.hops)} · HEARD ${ago(c.heard).toUpperCase()}` };
+  const last = (S.p.convs[k] || {}).last;
+  return { name: (last && (last.chan || (!last.out && last.who))) || k.slice(3), gone: true, sub: k.startsWith("dm:") ? "NOT IN YOUR CONTACTS" : "CHANNEL REMOVED" };
+}
+function buildChats() {
+  main.classList.add("split");
+  main.innerHTML = `<div class="pane convs"><div class="scroll" id="convs"></div></div><div class="pane chat"><div class="hd" id="chead"></div><div class="scroll log" id="log"></div><div id="login"></div>
+    <form class="send" id="send"><input id="text" type="text" autocomplete="off" placeholder="message"><small id="left"></small><button>SEND</button></form></div>`;
+  if (!conv) conv = (S.p.channels[0] || {}).conv || "";
+  $("send").onsubmit = e => { e.preventDefault(); sendText(); };
+  $("text").oninput = drawLeft;
+  $("log").addEventListener("scroll", e => { if (e.target.scrollTop < 40 && more) loadOlder(); });
+  drawConvs(); drawHead(); loadMsgs(true);
+}
+function drawConvs() {
+  const cs = S.p.convs, row = (k, name, icon) => {
+    const c = cs[k] || {}, l = c.last;
+    return `<button class="cv${k === conv ? " on" : ""}" data-act="conv" data-v="${esc(k)}"><div class="a"><span class="nm">${icon}${esc(name)}</span>${c.unread ? `<span class="pill${k.startsWith("dm:") ? " dm" : ""}">${c.unread}</span>` : ""}</div>` +
+      `<div class="b">${l ? `${hm(l.held || l.at)} ${esc((l.out ? "me" : l.who) + ": " + l.text)}` : "no messages yet"}</div></button>`;
+  };
+  const inChan = new Set(S.p.channels.map(c => c.conv)), rooms = S.p.contacts.filter(c => c.type === "room"), last = k => ((cs[k] || {}).last || {}).at || 0;
+  const people = [...new Set([...Object.keys(cs).filter(k => k.startsWith("dm:")), ...S.p.contacts.filter(c => c.type === "chat" && c.fav).map(c => c.conv)])]
+    .filter(k => !rooms.some(r => r.conv === k)).sort((a, b) => last(b) - last(a));
+  const old = Object.keys(cs).filter(k => k.startsWith("ch:") && !inChan.has(k));
+  put($("convs"), `<div class="grp"><h2>CHANNELS</h2><button class="plain" data-act="chan-add">+ ADD</button></div>` + S.p.channels.map(c => row(c.conv, c.name, c.kind === "private" ? "🔒 " : "")).join("") + old.map(k => row(k, convInfo(k).name, "✕ ")).join("") +
+    `<div class="grp"><h2>DIRECT</h2><button class="plain" data-act="dm-new">+ NEW</button></div>` + (people.map(k => row(k, convInfo(k).name, "")).join("") || `<div class="empty">no direct messages yet</div>`) +
+    (rooms.length ? `<div class="grp"><h2>ROOMS</h2></div>` + rooms.map(c => row(c.conv, c.name, "")).join("") : ""));
+}
+function drawHead() {
+  if (!conv) return put($("chead"), "");
+  const i = convInfo(conv);
+  put($("chead"), `<button class="plain back" data-act="back">‹</button><span class="t">${esc(i.name)}</span><span class="s">${esc(i.sub)}</span>` +
+    (i.ch ? `<button class="plain" data-act="chan-share">SHARE</button><button class="plain" data-act="chan-del">REMOVE</button>` : "") +
+    (i.c ? `<button class="plain" data-act="node" data-v="${i.c.key}">DETAILS</button>` : "") +
+    (S.p.convs[conv] ? `<button class="plain" data-act="conv-clear">CLEAR</button>` : ""));
+  $("send").hidden = !!i.gone;
+  put($("login"), i.c && i.c.type === "room" && !i.c.login ? `<div class="send"><small style="flex:1;text-align:left">A room sends its messages after you log in to it.</small><button data-act="login" data-v="${i.c.key}">LOG IN</button></div>` : "");
+  drawLeft();
+}
+function drawLeft() {
+  const max = conv.startsWith("ch:") ? dev().channel_bytes : dev().dm_bytes, n = max - utf8($("text").value.trim());
+  $("left").textContent = n; $("left").className = n < 0 ? "over" : "";
+}
+const text = t => esc(t).replace(/@\[([^\]]+)\]/g, "<i>@$1</i>");
+function msgHtml(m, prev) {
+  const t = m.held || m.at, info = [];
+  if (m.out) {
+    info.push({ sending: "sending…", sent: m.rpt ? `<span class="good">✓ heard ${m.rpt} repeat${m.rpt > 1 ? "s" : ""}</span>` : "✓ sent", delivered: `<span class="good">✓✓ delivered${m.trip ? ` ${(m.trip / 1000).toFixed(1)} s` : ""}</span>`,
+      failed: `<span class="fail" data-act="retry" data-v="${m.id}">✗ not delivered · send again</span>`, unknown: "sent" }[m.st] || "");
+  } else {
+    if (m.hops !== undefined) info.push(m.hops <= 0 ? "direct" : `${m.hops} hop${m.hops > 1 ? "s" : ""}`);
+    if (m.snr !== undefined) info.push(`SNR ${m.snr}`);
+    if (m.path) info.push(`<span title="repeaters it came through">via ${esc(m.path.length > 24 ? m.path.slice(0, 24) + "…" : m.path)}</span>`);
+  }
+  return (prev && day(prev.held || prev.at) === day(t) ? "" : `<div class="day">${day(t)}</div>`) +
+    `<div class="m${m.out ? " me" : ""}"><div class="h"><span class="who"${m.out ? "" : ` data-act="mention" data-v="${esc(m.who)}"`}>${esc(m.who || "?")}</span><span>${hm(t)}</span><span>${info.filter(Boolean).join(" · ")}</span></div><div class="x">${text(m.text)}</div></div>`;
+}
+function drawLog(toEnd) {
+  const el = $("log"); if (!el) return;
+  const end = toEnd || el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+  put(el, msgs.length ? msgs.map((m, i) => msgHtml(m, msgs[i - 1])).join("") : `<div class="empty">${conv ? "NO MESSAGES HERE YET" : "PICK A CHAT"}</div>`);
+  if (end) el.scrollTop = el.scrollHeight;
+}
+async function loadMsgs(force) {
+  if (!conv) return drawLog();
+  const c = S.p.convs[conv] || {}, l = c.last || {}, key = [conv, c.count, l.id, l.st, l.rpt].join("|");
+  const settling = msgs.some(m => m.out && Date.now() / 1000 - m.at < 180);
+  if (!force && key === msgKey && !settling) return;
+  msgKey = key;
+  try {
+    const want = conv, d = await cmd("messages", { conv, limit: Math.max(150, Math.min(500, msgs.length && msgs[0].conv === conv ? msgs.length : 0)) });
+    if (want !== conv || tab !== "chats") return;
+    msgs = d.messages; more = d.more; drawLog(force);
+    if ((S.p.convs[conv] || {}).unread && !document.hidden) cmd("read", { conv }).catch(() => {});
+  } catch (e) { msgKey = ""; if (force) toast(e.message, true); }
+}
+async function loadOlder() {
+  more = false;
+  const el = $("log"), h = el.scrollHeight, d = await cmd("messages", { conv, before: msgs[0].n }).catch(() => null);
+  if (!d) return; msgs = d.messages.concat(msgs); more = d.more; drawLog(); el.scrollTop = el.scrollHeight - h;
+}
+async function sendText(again) {
+  const box = $("text"), t = again || box.value.trim(), i = convInfo(conv);
+  if (!t) return;
+  try {
+    await cmd("send", i.ch ? { text: t, idx: i.ch.idx } : { text: t, key: i.c.key });
+    if (!again) { box.value = ""; drawLeft(); }
+    loadMsgs(true);
+  } catch (e) { toast(e.message, true); }
+}
+function openConv(k) { conv = k; store.set("conv", k); msgs = []; if (tab !== "chats") { tab = "chats"; store.set("tab", tab); build(); } else { drawConvs(); drawHead(); loadMsgs(true); } main.classList.add("open"); }
+
+/* ---------- nodes ---------- */
+const FILTERS = [["all", "ALL"], ["fav", "★"], ["chat", "CHAT"], ["repeater", "REPEATERS"], ["room", "ROOMS"], ["sensor", "SENSORS"], ["found", "HEARD, NOT ADDED"]];
+function buildNodes() {
+  main.classList.add("split");
+  main.innerHTML = `<div class="pane list"><div class="find"><input id="nq" type="text" placeholder="name or key" value="${esc(query)}" autocomplete="off"><select id="nf">${FILTERS.map(([v, t]) => `<option value="${v}"${v === filter ? " selected" : ""}>${t}</option>`).join("")}</select>
+    <button class="plain" data-act="import">+ ADD BY LINK</button></div><div class="scroll" id="nl"></div></div><div class="pane detail"><div class="scroll body" id="nd"></div></div>`;
+  $("nq").oninput = e => { query = e.target.value; drawNodes(); }; $("nf").onchange = e => { filter = e.target.value; drawNodes(); };
+  drawNodes(); drawDetail();
+}
+function drawNodes() {
+  const q = query.toLowerCase(), found = filter === "found", now = Date.now() / 1000;
+  let ns = (found ? S.p.found : S.p.contacts).filter(n => (!q || n.name.toLowerCase().includes(q) || n.key.startsWith(q)) && (["all", "found"].includes(filter) || (filter === "fav" ? n.fav : n.type === filter)));
+  const by = { name: (a, b) => a.name.localeCompare(b.name), heard: (a, b) => b.heard - a.heard, type: (a, b) => a.type.localeCompare(b.type) || b.heard - a.heard,
+    hops: (a, b) => (a.hops < 0 ? 99 : a.hops ?? 98) - (b.hops < 0 ? 99 : b.hops ?? 98), dist: (a, b) => (dist(a) ?? 1e9) - (dist(b) ?? 1e9) }[sortBy];
+  ns = [...ns].sort(by);
+  const th = (k, t, c = "") => `<th class="${c}" data-act="sort" data-v="${k}">${t}${sortBy === k ? " ▾" : ""}</th>`;
+  put($("nl"), (ns.length ? `<table><thead><tr>${th("name", "NAME")}${th("type", "TYPE")}${th("hops", "PATH")}${th("dist", "DISTANCE", "r hide-m")}${th("heard", "HEARD", "r")}</tr></thead><tbody>` + ns.map(n =>
+    `<tr class="row${n.key === sel ? " on" : ""}${now - n.heard > 86400 ? " old" : ""}" data-act="node" data-v="${n.key}"><td class="nm">${n.fav ? '<span class="star">★</span> ' : ""}${esc(n.name)}</td><td class="ty">${TYPE[n.type]}</td><td>${n.hops === undefined ? "" : hops(n.hops)}</td><td class="r hide-m">${far(dist(n))}</td><td class="r">${ago(n.heard)}</td></tr>`).join("") + "</tbody></table>"
+    : `<div class="empty">${found ? "Nodes whose adverts are heard but that are not in your contacts show up here." : "NOTHING HERE"}</div>`) +
+    (found && ns.length ? `<div class="acts" style="padding:0 8px"><button class="plain" data-act="found-clear">CLEAR THIS LIST</button></div>` : ""));
+}
+function lpp(list) {
+  const u = { voltage: "V", temperature: "°C", humidity: "%", "relative humidity": "%", barometer: "hPa", current: "A", power: "W", altitude: "m", percentage: "%", energy: "kWh", distance: "m" };
+  return list.map(r => [`${r.type} (${r.channel})`, typeof r.value === "object" ? Object.entries(r.value).map(([k, v]) => `${k} ${v}`).join(", ") : `${r.value} ${u[r.type] || ""}` + (r.type === "temperature" ? ` / ${(r.value * 1.8 + 32).toFixed(1)} °F` : "")]);
+}
+const kv = rows => `<div class="kv">${rows.map(([k, v]) => `<span>${esc(k)}</span><b>${esc(v)}</b>`).join("")}</div>`;
+function drawDetail() {
+  const el = $("nd"); if (!el) return;
+  const typing = el.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+  if (typing) return;
+  const c = S.p.contacts.find(n => n.key === sel), f = !c && S.p.found.find(n => n.key === sel), n = c || f;
+  if (!n) return put(el, `<div class="empty">PICK A NODE</div>`);
+  const b = (a, t, k = "plain") => `<button class="${k}" data-act="${a}" data-v="${n.key}">${t}</button>`;
+  let h = `<div class="acts" style="margin-top:0"><button class="plain back" data-act="back">‹ LIST</button></div><div class="hd" style="padding:0 0 8px"><span class="t">${esc(n.name)}</span><span class="s">${TYPE[n.type]}${c && c.login ? ` · LOGGED IN: ${esc(c.login.role.toUpperCase())}` : ""}</span></div>` +
+    `<div class="kv"><span>Heard</span><b>${ago(n.heard)}${n.heard && ago(n.heard) !== "now" ? " ago" : ""}</b>` + (c ? `<span>Path</span><b>${c.hops < 0 ? "none yet: messages flood" : way(c.path)}</b>` : `<span>Signal</span><b>${n.snr !== undefined ? `SNR ${n.snr}, ${n.hops || 0} hops` : ""}</b>`) +
+    (n.lat ? `<span>Position</span><b>${n.lat.toFixed(4)}, ${n.lon.toFixed(4)}${dist(n) !== null ? ` · ${far(dist(n))}` : ""}</b>` : "") + `<span>Key</span><b>${n.key.slice(0, 16)}…</b></div>`;
+  if (f) h += `<div class="acts">${b("add", "ADD TO CONTACTS", "")}</div>`;
+  else {
+    const server = c.type === "repeater" || c.type === "room";
+    h += `<div class="acts">${c.type !== "repeater" && c.type !== "sensor" ? `<button data-act="conv" data-v="${c.conv}">${c.type === "room" ? "OPEN ROOM" : "MESSAGE"}</button>` : ""}` +
+      (server ? (c.login ? b("logout", "LOG OUT") : b("login", "LOG IN", "")) : "") + b("fav", c.fav ? "★ FAVORITE" : "☆ FAVORITE") + `</div>
+      <div class="acts">${b("path-find", "FIND PATH")}${b("trace", "TRACE")}${b("path-set", "SET PATH")}${b("path-reset", "RESET PATH")}${b("advert-path", "ADVERT PATH")}</div>
+      <div class="acts">${b("telemetry", "TELEMETRY")}${server ? b("status", "STATUS") + b("neighbours", "NEIGHBORS") + b("owner", "OWNER") + b("acl", "ACCESS LIST") : ""}</div>
+      <div class="acts">${b("share", "SHARE QR / LINK")}${b("share-air", "SHARE OVER THE AIR")}${b("tele", "PERMISSIONS")}${b("remove", "REMOVE", "bad")}</div>`;
+    const r = results[c.key];
+    if (r) h += `<div class="out${r.err ? " err" : ""}">${r.html}</div>`;
+    if (server && c.login && c.login.role === "admin") h += `<h2 style="margin-top:12px">CONSOLE</h2><div class="out" id="cliout">${esc((cli[c.key] || ["commands: ver, clock, get name, set name ..., advert, reboot, neighbors, password ..."]).join("\n"))}</div>
+      <form class="send" id="cli" style="padding:0;border:0"><input type="text" placeholder="command" autocomplete="off"><button>RUN</button></form>`;
+  }
+  if (put(el, h) && $("cli")) $("cli").onsubmit = e => { e.preventDefault(); runCli(c.key, e.target.querySelector("input")); };
+}
+async function runCli(key, box) {
+  const t = box.value.trim(); if (!t) return;
+  const log = cli[key] = cli[key] || [], shown = /^password\s/i.test(t) || /guest\.password\s/i.test(t) ? t.replace(/(password\s+).*/i, "$1•••") : t;
+  log.push("> " + shown, "…"); box.value = ""; box.blur(); drawDetail();
+  try { log[log.length - 1] = (await cmd("cli", { key, command: t })).answer; } catch (e) { log[log.length - 1] = "! " + e.message; }
+  cli[key] = log.slice(-40); drawDetail(); const b = $("cli"); if (b && sel === key) b.querySelector("input").focus();
+}
+/* ask a node something over the air and show the answer under it */
+async function over(key, what, name, show, args = {}) {
+  results[key] = { html: `${esc(what)}: waiting for the answer…` }; drawDetail();
+  try { results[key] = { html: `<h2>${esc(what)}</h2>` + show(await cmd(name, { key, ...args })) }; } catch (e) { results[key] = { err: true, html: `${esc(what)}: ${esc(e.message)}` }; }
+  drawDetail();
+}
+const traceHtml = d => d.hops.length ? d.hops.map(h => `${esc(h.name || h.hash)} <span class="ty">SNR ${h.snr}</span>`).join("\n") : "came back with no hops";
+
+/* ---------- map ---------- */
+let coast = null, view = null, drag = null;
+function buildMap() {
+  main.innerHTML = `<div class="pane" style="flex:1;position:relative;overflow:hidden"><canvas id="map"></canvas><div class="mapbar"><button class="plain" data-act="zoom" data-v="1.5">+</button><button class="plain" data-act="zoom" data-v="0.667">−</button><button class="plain" data-act="fit">FIT</button></div></div>`;
+  const c = $("map");
+  c.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY, v: { ...view }, moved: false }; c.setPointerCapture(e.pointerId); };
+  c.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 4) drag.moved = true; if (drag.moved) { view.x = drag.v.x - dx / view.k; view.y = drag.v.y + dy / view.k; drawMap(); } };
+  c.onpointerup = e => {
+    if (drag && !drag.moved) { const r = c.getBoundingClientRect(), hit = (c._pts || []).map(p => [Math.hypot(p.x - e.clientX + r.left, p.y - e.clientY + r.top), p.n]).sort((a, b) => a[0] - b[0])[0]; if (hit && hit[0] < 22 && hit[1].hops !== undefined) act.node(hit[1].key); }
+    drag = null;
+  };
+  c.onwheel = e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2); };
+  if (!coast) fetch("/adsb/map.json").then(r => r.json()).then(m => { coast = m; drawMap(); }).catch(() => {});
+  drawMap();
+}
+function zoom(f) { if (view) { view.k = Math.max(20, Math.min(200000, view.k * f)); drawMap(); } }
+function mapNodes() { const d = dev(); return [...S.p.contacts.filter(n => n.lat), ...(d.lat ? [{ name: d.name, lat: d.lat, lon: d.lon, me: true, heard: Date.now() / 1000 }] : [])]; }
+function drawMap() {
+  const c = $("map"); if (!c) return;
+  const w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1; if (!w) return;
+  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d"), ns = mapNodes(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const cen = here() || ns[0]; if (!cen) { g.fillStyle = "#4f9a40"; g.fillText("No positions yet", 20, 24); return; }
+  const cos = Math.cos(cen.lat * Math.PI / 180);
+  if (!view) {                                   // everything within reach of here, not one far-away outlier
+    const near = ns.filter(n => (dist(n) ?? 0) < 400), xs = near.map(n => n.lon * cos).concat(cen.lon * cos), ys = near.map(n => n.lat).concat(cen.lat);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    view = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, k: Math.min(w / Math.max(x1 - x0, .02), h / Math.max(y1 - y0, .02)) * .82 };
+  }
+  const P = (la, lo) => [w / 2 + (lo * cos - view.x) * view.k, h / 2 - (la - view.y) * view.k];
+  if (coast) {
+    g.strokeStyle = "rgba(110,190,90,.6)"; g.lineWidth = 1; g.beginPath();
+    for (const l of view.k > 300 ? coast.coast_fine : coast.coast_coarse) l.forEach(([a, o], i) => { const [x, y] = P(a, o); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke(); g.font = "10px DejaVu Sans Mono, monospace"; g.fillStyle = "rgba(201,205,180,.4)"; g.textAlign = "left";
+    let n = 0; for (const p of coast.places) { if (view.k < 1500 && p.kind !== "city") continue; const [x, y] = P(p.lat, p.lon); if (x < 0 || y < 0 || x > w || y > h || ++n > 70) continue; g.fillRect(x - 1, y - 1, 2, 2); g.fillText(p.name, x + 4, y + 3); }
+  }
+  const COL = { repeater: "#ffb000", room: "#d58bff", sensor: "#7fd0ff", chat: "#8dff6e" }, now = Date.now() / 1000;
+  c._pts = []; const boxes = []; g.font = "12px DejaVu Sans Mono, monospace";
+  const cn = S.p.contacts.find(n => n.key === sel);
+  if (cn && cn.lat && dev().lat) {                // the picked node's path, through the repeaters whose place is known
+    const pts = [dev(), ...cn.path.map(k => { const r = S.p.contacts.filter(x => x.type === "repeater" && x.key.startsWith(k) && x.lat); return r.length === 1 ? r[0] : null; }).filter(Boolean), cn];
+    g.strokeStyle = "rgba(127,208,255,.8)"; g.lineWidth = 2; g.setLineDash(cn.hops < 0 ? [4, 6] : []); g.beginPath(); pts.forEach((p, i) => { const [x, y] = P(p.lat, p.lon); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.setLineDash([]);
+  }
+  for (const n of ns.sort((a, b) => (b.me ? 1 : 0) - (a.me ? 1 : 0) || b.heard - a.heard)) {
+    const [x, y] = P(n.lat, n.lon); if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+    g.globalAlpha = now - n.heard > 86400 ? .45 : 1; g.fillStyle = n.me ? "#fff" : COL[n.type]; g.beginPath();
+    if (n.type === "repeater") { g.moveTo(x, y - 6); g.lineTo(x + 6, y + 5); g.lineTo(x - 6, y + 5); g.closePath(); } else g.arc(x, y, 5, 0, 7); g.fill();
+    if (n.me || n.key === sel) { g.strokeStyle = g.fillStyle; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 10, 0, 7); g.stroke(); }
+    const t = n.name.slice(0, 22), b = { x: x + 9, y: y - 6, w: g.measureText(t).width, h: 13 };
+    if (!boxes.some(o => b.x < o.x + o.w && b.x + b.w > o.x && b.y < o.y + o.h && b.y + b.h > o.y)) { boxes.push(b); g.fillText(t, b.x, y + 4); }
+    c._pts.push({ x, y, n });
+  }
+  g.globalAlpha = 1; g.textAlign = "left"; [["repeater", "repeater"], ["chat", "chat"], ["room", "room"], ["sensor", "sensor"]].forEach(([k, t], i) => { g.fillStyle = COL[k]; g.fillText("■ " + t, 12 + i * 92, h - 12); });
+}
+addEventListener("resize", () => { if (tab === "map") drawMap(); });
+
+/* ---------- tools ---------- */
+let packets = [], pkN = 0, pkBusy = false, near = "", traced = "", found = "";
+function buildTools() {
+  main.innerHTML = `<div class="tools"><div class="pane"><div class="hd"><span class="t">PACKETS</span><span class="s">everything the node's radio hears</span></div><div class="scroll" id="pk"></div></div>
+    <div class="col"><div class="pane"><div class="hd"><span class="t">WHO HEARS ME</span><span class="s"></span><button data-act="discover">ASK NOW</button></div><div class="scroll body" id="near"></div></div>
+    <div class="pane"><form class="hd" id="tf"><span class="t">TRACE</span><input type="text" id="tp" placeholder="repeater keys: a1,b2,a1" style="flex:1" autocomplete="off"><button>TRACE</button></form><div class="hd"><form id="sf" style="display:flex;gap:8px;flex:1;align-items:center"><span class="t">SEARCH</span><input type="text" id="sq" placeholder="words or a name, in every chat" style="flex:1" autocomplete="off"><button>FIND</button></form></div><div class="scroll body" id="tout"></div></div></div></div>`;
+  $("tf").onsubmit = e => { e.preventDefault(); doing(e.submitter, async () => { put($("tout"), "waiting for the trace…"); try { traced = `<div class="out">${traceHtml(await cmd("trace", { path: $("tp").value }))}</div>`; } catch (x) { traced = `<div class="out err">${esc(x.message)}</div>`; } put($("tout"), traced); }); };
+  $("sf").onsubmit = e => { e.preventDefault(); doing(e.submitter, async () => { const d = await cmd("search", { q: $("sq").value }); put($("tout"), d.messages.map(m => `<div class="m${m.out ? " me" : ""}" data-act="conv" data-v="${esc(m.conv)}" style="cursor:pointer"><div class="h"><span class="who">${esc(m.who)}</span><span>${day(m.held || m.at)} ${hm(m.held || m.at)}</span><span>${esc(convInfo(m.conv).name)}</span></div><div class="x">${text(m.text)}</div></div>`).join("") || `<div class="empty">NOTHING FOUND</div>`); }); };
+  put($("near"), near || `<div class="empty">Asks the repeaters, rooms and sensors in direct range to answer (one short transmission).</div>`); put($("tout"), traced); pkN = 0; packets = []; pollPackets();
+}
+async function pollPackets() {
+  if (pkBusy || !$("pk")) return; pkBusy = true;
+  try {
+    const d = await cmd("packets", { since: pkN });
+    if (d.packets.length || !pkN) {
+      pkN = d.n; packets = d.packets.reverse().concat(packets).slice(0, 200);
+      put($("pk"), packets.length ? `<table class="pk"><thead><tr><th>TIME</th><th>TYPE</th><th>ROUTE</th><th class="r">SNR</th><th class="r">RSSI</th><th>VIA</th><th>ABOUT</th></tr></thead><tbody>` + packets.map(p => `<tr><td>${new Date(p.t * 1000).toLocaleTimeString("en-GB")}</td><td>${p.type === "UNK" ? "OTHER" : esc(p.type)}</td><td class="ty">${esc(p.route)}</td><td class="r">${p.snr ?? ""}</td><td class="r">${p.rssi ?? ""}</td><td class="ty">${p.path.length ? esc(p.path.slice(-4).join(" ")) : "direct"}</td><td class="nm">${esc(p.about)}</td></tr>`).join("") + "</tbody></table>" : `<div class="empty">LISTENING…</div>`);
+    }
+  } catch (e) {} pkBusy = false;
+}
+
+/* ---------- my node ---------- */
+const PRESETS = [["USA", 910.525, 62.5, 7, 5], ["USA - Southern California", 927.875, 62.5, 7, 5], ["Canada", 910.525, 62.5, 7, 5], ["Costa Rica", 910.525, 125, 11, 5], ["Brazil", 923.125, 62.5, 8, 8],
+  ["EU / UK (Narrow)", 869.618, 62.5, 8, 8], ["Czech Republic (Narrow)", 869.432, 62.5, 7, 5], ["Hungary, Netherlands, Slovakia", 869.618, 62.5, 7, 5], ["Portugal 868", 869.618, 62.5, 7, 6], ["Portugal 433", 433.375, 62.5, 9, 6],
+  ["EU 433 (Narrow)", 433.65, 62.5, 8, 8], ["EU 433 (Long Range)", 433.65, 250, 11, 5], ["Australia", 915.8, 250, 10, 5], ["Australia (Narrow)", 916.575, 62.5, 7, 7], ["Australia (Mid)", 915.075, 125, 9, 5], ["Australia: SA, WA", 923.125, 62.5, 8, 8],
+  ["Australia: QLD", 923.125, 62.5, 8, 5], ["New Zealand (Narrow)", 917.375, 62.5, 7, 5], ["New Zealand (Gisborne)", 917.375, 250, 11, 5], ["Thailand", 921, 62.5, 7, 5], ["Vietnam (Narrow)", 920.25, 62.5, 8, 5]];
+const ADD = [[2, "Chat nodes"], [4, "Repeaters"], [8, "Rooms"], [16, "Sensors"], [1, "When full, replace the oldest"]];
+let mineSig = "";
+function drawMine(force) {
+  const d = dev(), sig = JSON.stringify({ ...d, stats: 0 });
+  drawStats();
+  if (!force && (sig === mineSig || main.querySelector("[data-dirty]") || main.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName))) return;
+  mineSig = sig;
+  const f = (k, label, v, extra = "") => `<div class="f"><label>${label}</label><input data-s="${k}" value="${esc(v)}" ${extra}></div>`;
+  const pick = (k, label, v, opts) => `<div class="f"><label>${label}</label><select data-s="${k}" data-num>${opts.map(([o, t]) => `<option value="${o}"${o === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
+  const chk = (k, label, on, bit = "") => `<div class="f chk"><input type="checkbox" data-s="${k}"${bit ? ` data-bit="${bit}"` : ""}${on ? " checked" : ""}><label>${label}</label></div>`;
+  const save = `<div class="acts"><button data-act="save">SAVE</button></div>`, who = [[0, "nobody"], [1, "contacts I allow"], [2, "everybody"]], num = 'inputmode="decimal"';
+  const preset = PRESETS.findIndex(p => p[1] === d.freq && p[2] === d.bw && p[3] === d.sf && p[4] === d.cr);
+  main.innerHTML = `<div class="cards">
+    <div class="card"><h2>THIS NODE</h2>${f("name", "Name", d.name, 'maxlength="31"')}${f("lat", "Latitude", d.lat, num)}${f("lon", "Longitude", d.lon, num)}<div class="acts"><button class="plain" data-act="here">USE THE BUNKER'S LOCATION</button></div>
+      ${pick("share_location", "In my adverts", d.share_location, [[0, "don't send my position"], [1, "send my position"]].concat(d.share_location === 2 ? [[2, "send the position above"]] : []))}${save}
+      <h2 style="margin-top:14px">ADVERTISE</h2><p>An advert tells other nodes this one exists.</p><div class="acts"><button data-act="advert">TO DIRECT RANGE</button><button data-act="advert-flood">TO THE WHOLE MESH</button><button class="plain" data-act="share" data-v="">MY QR / LINK</button></div></div>
+    <div class="card"><h2>RADIO</h2><div class="f"><label>Preset</label><select id="preset"><option value="">${preset < 0 ? "custom" : "pick one…"}</option>${PRESETS.map((p, i) => `<option value="${i}"${i === preset ? " selected" : ""}>${esc(p[0])}</option>`).join("")}</select></div>
+      ${f("freq", "Frequency (MHz)", d.freq, num)}${pick("bw", "Bandwidth (kHz)", d.bw, [7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500].concat([7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250, 500].includes(d.bw) ? [] : [d.bw]).map(x => [x, x]))}
+      ${pick("sf", "Spreading factor", d.sf, [5, 6, 7, 8, 9, 10, 11, 12].map(x => [x, x]))}${pick("cr", "Coding rate", d.cr, [5, 6, 7, 8].map(x => [x, "4/" + x]))}${f("tx", `Power (dBm, max ${d.max_tx})`, d.tx, num)}
+      ${d.repeat === null || d.repeat === undefined ? "" : chk("repeat", "Repeat other nodes' packets (only on the frequencies the firmware allows)", d.repeat)}<p>Every node that should hear this one needs the same radio settings.</p>${save}</div>
+    <div class="card"><h2>CONTACTS</h2><p>${S.p.contacts.length} of ${d.max_contacts} used</p>${pick("manual_add", "Add nodes heard", d.manual_add ? 1 : 0, [[0, "all of them"], [1, "only these kinds"]])}${d.autoadd === null ? "" : ADD.map(([b, t]) => chk("autoadd", t, (d.autoadd || 0) & b, b)).join("")}
+      ${d.autoadd_hops === null ? "" : f("autoadd_hops", "Up to hops (0: any)", d.autoadd_hops, num)}${save}</div>
+    <div class="card"><h2>WHO MAY ASK FOR MY TELEMETRY</h2>${pick("tele_base", "Battery", d.tele_base, who)}${pick("tele_loc", "Position", d.tele_loc, who)}${pick("tele_env", "Sensors", d.tele_env, who)}<p>"Contacts I allow" are picked in NODES, with PERMISSIONS.</p>${save}</div>
+    <div class="card"><h2>MESH</h2>${d.scope === null ? "" : f("scope", "Region (blank: none)", d.scope)}${d.hash_mode === null || d.hash_mode === undefined ? "" : pick("hash_mode", "Path hash size", d.hash_mode, [[0, "1 byte"], [1, "2 bytes"], [2, "3 bytes"]])}${pick("multi_acks", "Extra ACKs", d.multi_acks, [[0, "off"], [1, "on"]].concat(d.multi_acks > 1 ? [[d.multi_acks, d.multi_acks]] : []))}
+      ${d.tuning ? f("rx_delay", "RX delay", d.tuning.rx_delay, num) + f("airtime", "Airtime factor", d.tuning.airtime_factor, num) : ""}${save}</div>
+    ${d.vars && Object.keys(d.vars).length ? `<div class="card"><h2>SENSORS AND GPS</h2>${Object.entries(d.vars).map(([k, v]) => `<div class="f"><label>${esc(k)}</label><input data-var="${esc(k)}" value="${esc(v)}"></div>`).join("")}${save}</div>` : ""}
+    <div class="card"><h2>STATE</h2><div id="stats"></div><div class="acts"><button class="plain" data-act="refresh">READ AGAIN</button></div></div>
+    <div class="card"><h2>CONNECTION</h2><p>${esc(d.model)} · ${esc(d.firmware)} · ${esc(d.build)}<br>${esc(S.p.link.port)}</p>${connFields()}<div class="acts"><button data-act="connect">SAVE</button><button class="plain" data-act="disconnect">TURN OFF</button></div><p>Turn it off to let a phone or computer app use the node.</p></div>
+    <div class="card"><h2>MAINTENANCE</h2><div class="acts"><button class="plain" data-act="reboot">REBOOT</button>${S.local ? `<button class="plain" data-act="pin">BLUETOOTH PIN</button><button class="plain" data-act="key-out">BACK UP KEY</button><button class="plain" data-act="key-in">RESTORE KEY</button><button class="bad" data-act="wipe">FACTORY RESET</button>` : ""}</div>
+      ${S.local ? "<p>The private key is this node's identity: whoever has it can be this node.</p>" : "<p>The private key, the Bluetooth PIN and the factory reset are only on the bunker's own screen.</p>"}</div></div>`;
+  showConn(); drawStats();
+  $("preset").onchange = e => { const p = PRESETS[e.target.value]; if (!p) return; const c = e.target.closest(".card"); ["freq", "bw", "sf", "cr"].forEach((k, i) => { c.querySelector(`[data-s=${k}]`).value = p[i + 1]; }); c.dataset.dirty = 1; };
+}
+function drawStats() {
+  const s = dev().stats || {}, r = [];
+  if (s.battery_mv) r.push(["Battery", `${(s.battery_mv / 1000).toFixed(2)} V`]);
+  if (s.uptime_secs !== undefined) r.push(["Up for", dur(s.uptime_secs)]);
+  if (s.noise_floor !== undefined) r.push(["Noise floor", `${s.noise_floor} dBm`], ["Last packet", `${s.last_rssi} dBm, SNR ${s.last_snr}`], ["Time on air", `sent ${dur(s.tx_air_secs)}, heard ${dur(s.rx_air_secs)}`]);
+  if (s.recv !== undefined) r.push(["Received", `${s.recv} (${s.flood_rx} flood, ${s.direct_rx} direct)`], ["Sent", `${s.sent} (${s.flood_tx} flood, ${s.direct_tx} direct)`]);
+  if (s.total_kb) r.push(["Storage", `${s.used_kb} of ${s.total_kb} kB`]);
+  put($("stats"), kv(r));
+}
+main.addEventListener("input", e => { const c = e.target.closest(".card"); if (c && (e.target.dataset.s || e.target.dataset.var)) c.dataset.dirty = 1; });
+main.addEventListener("change", e => { if (e.target.id === "cHow") showConn(); });
+async function saveCard(card) {
+  const a = {}, d = dev();
+  for (const e of card.querySelectorAll("[data-s]")) {
+    const k = e.dataset.s;
+    if (e.dataset.bit) { a[k] = (a[k] || 0) | (e.checked ? +e.dataset.bit : 0); continue; }
+    a[k] = e.type === "checkbox" ? e.checked : k === "manual_add" ? e.value === "1" : e.dataset.num !== undefined ? +e.value : e.value.trim();
+  }
+  const vars = Object.fromEntries([...card.querySelectorAll("[data-var]")].filter(e => e.value !== String(d.vars[e.dataset.var])).map(e => [e.dataset.var, e.value.trim()]));
+  if (Object.keys(vars).length) a.vars = vars;
+  const was = { ...d, rx_delay: (d.tuning || {}).rx_delay, airtime: (d.tuning || {}).airtime_factor };
+  for (const k of Object.keys(a)) if (k !== "vars" && String(a[k]) === String(was[k])) delete a[k];
+  if ("lat" in a || "lon" in a) { a.lat = card.querySelector("[data-s=lat]").value; a.lon = card.querySelector("[data-s=lon]").value; }
+  if (!Object.keys(a).length) return toast("nothing changed");
+  if (["freq", "bw", "sf", "cr"].some(k => k in a) && !await ask({ title: "CHANGE THE RADIO", text: "Nodes on other settings will no longer hear this one, and it won't hear them. Go ahead?", ok: "CHANGE" })) return;
+  await cmd("set", a); delete card.dataset.dirty; mineSig = ""; toast("saved");
+}
+
+/* ---------- Meshtastic (to read) ---------- */
+let mt = null, mtPick = store.get("mtPick", ""), mtChan = "all";
+function buildMt() {
+  main.className = "view split";
+  main.innerHTML = `<div class="pane chat"><div class="hd"><span class="t">MESSAGES</span><select id="mtS"></select><select id="mtC"></select><span class="s" id="mtI"></span></div><div class="scroll log" id="mtM"></div></div><div class="pane detail"><div class="hd"><span class="t">NODES WITH A POSITION</span></div><div class="scroll" id="mtN"></div></div>`;
+  $("mtS").onchange = e => { mtPick = e.target.value; store.set("mtPick", mtPick); mt = null; pollMt(true); }; $("mtC").onchange = e => { mtChan = e.target.value; drawMt(); };
+  drawMt(); pollMt(true);
+}
+async function pollMt(once) {
+  if (S.net === "meshtastic" && !document.hidden && innerWidth > 0) { try { mt = await (await fetch(`/mesh/meshtastic?pick=${encodeURIComponent(mtPick)}`, { cache: "no-store" })).json(); drawMt(); } catch (e) {} }
+  if (!once) setTimeout(pollMt, 5000);
+}
+function drawMt() {
+  if (S.net !== "meshtastic" || !$("mtM")) return;
+  const d = mt && mt.data || {}, ms = [...(d.messages || [])].sort((a, b) => (Date.parse(a.received) || 0) - (Date.parse(b.received) || 0));
+  put($("mtS"), (mt ? mt.sources : []).map(s => `<option value="${s.id}"${s.id === mt.source ? " selected" : ""}${s.ready ? "" : " disabled"}>${esc(s.label)}</option>`).join(""));
+  const ch = [...new Set([...(d.channels || []), ...ms.map(m => m.channel)].filter(Boolean).map(String))];
+  put($("mtC"), [["all", "ALL CHANNELS"], ["direct", "DIRECT TO ME"], ...ch.map(c => ["ch:" + c, c.toUpperCase()])].map(([v, t]) => `<option value="${esc(v)}"${v === mtChan ? " selected" : ""}>${esc(t)}</option>`).join(""));
+  put($("mtI"), mt ? mt.ok ? `${d.active_nodes ?? "--"} ACTIVE OF ${d.total_nodes ?? "--"}${d.node_name ? " · " + esc(d.node_name) : ""}` : `<span style="color:var(--red)">${esc((mt.msg || "").toUpperCase())}</span>` : "");
+  const el = $("mtM"), show = ms.filter(m => mtChan === "all" || (mtChan === "direct" ? m.private : "ch:" + m.channel === mtChan)), end = !el._h || el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+  put(el, show.map((m, i) => { const t = Date.parse(m.received) / 1000 || 0, p = i ? Date.parse(show[i - 1].received) / 1000 || 0 : 0; return (p && day(p) === day(t) ? "" : `<div class="day">${t ? day(t) : ""}</div>`) + `<div class="m"><div class="h"><span class="who" style="cursor:default">${esc(m.sender)}</span><span>${t ? hm(t) : ""}</span><span>${m.private ? "DIRECT" : esc(m.channel)}</span></div><div class="x">${esc(m.text)}</div></div>`; }).join("") || `<div class="empty">${mt ? mt.ok ? "NO MESSAGES YET" : esc(mt.msg) : "…"}</div>`);
+  if (end) el.scrollTop = el.scrollHeight;
+  put($("mtN"), `<table><tbody>` + [...(mt && mt.nodes || [])].sort((a, b) => b.heard - a.heard).map(n => `<tr><td class="nm">${esc(n.name || n.id)}</td><td class="ty">${esc(n.short)}</td><td class="r">${far(dist(n))}</td><td class="r">${ago(n.heard)}</td></tr>`).join("") + "</tbody></table>");
+}
+setTimeout(pollMt, 5000);
+
+/* ---------- actions ---------- */
+async function share(title, d, key) {
+  const link = key === undefined ? d.scan : d.card || d.scan;
+  let qr = ""; try { qr = bunkerQR(d.scan); } catch (e) {}
+  await ask({ title, ok: null, html: `${qr}<p>Scan it with the MeshCore app, or copy this link:</p><p class="mono">${esc(link)}</p>` });
+}
+const contact = k => S.p.contacts.find(c => c.key === k) || {};
+const act = {
+  net(v) { S.net = v; store.set("net", v); post("/mesh/settings", { network: v }).catch(() => {}); build(); if (v === "meshtastic") pollMt(true); },
+  tab(v) { tab = v; store.set("tab", v); build(); },
+  back() { main.classList.remove("open"); },
+  conv(v) { openConv(v); },
+  sort(v) { sortBy = v; store.set("sort", v); drawNodes(); },
+  node(v) { sel = v; if (tab !== "nodes") { tab = "nodes"; store.set("tab", tab); filter = "all"; build(); } else { drawNodes(); drawDetail(); } main.classList.add("open"); },
+  zoom(v) { zoom(+v); }, fit() { view = null; drawMap(); },
+  mention(v) { const t = $("text"); if (!t || $("send").hidden) return; t.value = `@[${v}] ` + t.value; t.focus(); drawLeft(); },
+  async retry(v) { const m = msgs.find(m => m.id === v); if (m) await sendText(m.text); },
+  async connect() {
+    await post("/mesh/settings", { on: true, connect: $("cHow").value, port: $("cPort").value, host: $("cHost").value, tcp_port: $("cTcp").value, network: "meshcore" }); toast("connecting…");
+  },
+  async disconnect() { if (await ask({ title: "TURN MESHCORE OFF", text: "The bunker lets go of the node and stops keeping its messages until you connect it again.", ok: "TURN OFF" })) { await post("/mesh/settings", { on: false }); S.on = false; build(); } },
+  "dm-new"() { filter = "chat"; query = ""; tab = "nodes"; store.set("tab", tab); build(); toast("pick who to write to, then MESSAGE"); },
+  async "chan-add"() {
+    const r = await ask({ title: "ADD A CHANNEL", ok: "ADD", fields: [{ k: "kind", label: "Kind", value: "tag", options: [["tag", "Hashtag: open to all, by its name"], ["join", "Private: join with its key"], ["new", "Private: make a new one"], ["public", "Public"]] }, { k: "name", label: "Name", ph: "#test" }, { k: "secret", label: "Key (to join)", ph: "32 hex digits" }] });
+    if (!r) return;
+    const name = r.name.trim();
+    await cmd("channel_add", r.kind === "public" ? { public: true } : r.kind === "tag" ? { name: name.startsWith("#") ? name : "#" + name } : r.kind === "join" ? { name: name.replace(/^#/, ""), secret: r.secret || "x" } : { name: name.replace(/^#/, "") });
+    toast("channel added");
+  },
+  async "chan-share"() { const c = convInfo(conv).ch; await share("SHARE " + c.name, await cmd("channel_secret", { idx: c.idx })); },
+  async "chan-del"() { const c = convInfo(conv).ch; if (await ask({ title: "REMOVE CHANNEL", text: `Remove ${c.name} from the node?${c.kind === "private" ? " To come back you will need its key: share it first if nobody else has it." : ""} Its messages stay here until you clear them.`, ok: "REMOVE", bad: true })) await cmd("channel_remove", { idx: c.idx }); },
+  async "conv-clear"() { if (await ask({ title: "CLEAR THIS CHAT", text: `Delete the messages of ${convInfo(conv).name} kept on this machine? They can't be brought back.`, ok: "DELETE", bad: true })) { await cmd("forget", { conv }); msgs = []; msgKey = ""; drawLog(); } },
+  async import() { const r = await ask({ title: "ADD BY LINK", text: "Paste a meshcore:// link: a contact or a channel.", ok: "ADD", fields: [{ k: "link", label: "Link", ph: "meshcore://..." }] }); if (r) { const d = await cmd("import", r); toast(`${d.added} added${d.name ? ": " + d.name : ""}`); } },
+  async add(k) { await cmd("contact_add", { key: k }); filter = "all"; toast("added"); build(); main.classList.add("open"); },
+  async "found-clear"() { await cmd("found_clear"); },
+  async fav(k) { await cmd("contact_flags", { key: k, fav: !contact(k).fav }); },
+  async tele(k) {
+    const t = contact(k).tele, yn = [["1", "yes"], ["0", "no"]], r = await ask({ title: "WHAT " + contact(k).name + " MAY ASK FOR", text: "Counts where MY NODE says \"contacts I allow\".", ok: "SAVE", fields: [["b", "Battery", 1], ["l", "Position", 2], ["s", "Sensors", 4]].map(([k, label, bit]) => ({ k, label, options: yn, value: t & bit ? "1" : "0" })) });
+    if (r) { await cmd("contact_flags", { key: k, tele: +r.b + 2 * r.l + 4 * r.s }); toast("saved"); }
+  },
+  async remove(k) { if (await ask({ title: "REMOVE CONTACT", text: `Remove ${contact(k).name} from the node's contacts?`, ok: "REMOVE", bad: true })) { await cmd("contact_remove", { key: k }); sel = ""; drawDetail(); main.classList.remove("open"); } },
+  async share(k) { await share(k ? contact(k).name : dev().name, await cmd("contact_link", k ? { key: k } : {}), k || ""); },
+  async "share-air"(k) { await cmd("contact_share", { key: k }); toast("sent to the nodes in direct range"); },
+  async login(k) { const r = await ask({ title: "LOG IN: " + contact(k).name, text: "Blank for a guest. The password is not kept here.", ok: "LOG IN", fields: [{ k: "password", label: "Password", type: "password" }] }); if (r) { toast("logging in…"); const d = await cmd("login", { key: k, password: r.password }); toast("logged in: " + d.role); } },
+  async logout(k) { await cmd("logout", { key: k }); },
+  "path-find"(k) { return over(k, "FIND PATH", "path_find", d => `out: ${way(d.out)}\nback: ${way(d.in)}`); },
+  "advert-path"(k) { return over(k, "ADVERT PATH", "advert_path", d => `${way(d.path)}\n${ago(d.at)} ago`); },
+  trace(k) { return over(k, "TRACE", "trace", traceHtml); },
+  telemetry(k) { return over(k, "TELEMETRY", "telemetry", d => d.readings.length ? kv(lpp(d.readings)) : "no readings shared"); },
+  owner(k) { return over(k, "OWNER", "owner", d => kv([["Name", d.name], ["Firmware", d.firmware_version], ["Owner", d.owner]])); },
+  acl(k) { return over(k, "ACCESS LIST", "acl", d => kv(d.list.map(x => [x.name || x.key, { 0: "guest", 1: "read only", 2: "read / write", 3: "admin" }[x.perm & 3]]))); },
+  neighbours(k) { return over(k, "NEIGHBORS", "neighbours", d => d.neighbours.length ? kv(d.neighbours.map(n => [n.name || n.pubkey, `SNR ${n.snr} · ${dur(n.secs_ago)} ago`])) : "none"); },
+  status(k) { return over(k, "STATUS", "status", s => kv([["Battery", `${(s.bat / 1000).toFixed(2)} V`], ["Up for", dur(s.uptime)], ["Noise floor", `${s.noise_floor} dBm`], ["Last packet", `${s.last_rssi} dBm, SNR ${s.last_snr}`], ["Received", `${s.nb_recv} (${s.recv_flood} flood)`], ["Sent", `${s.nb_sent} (${s.sent_flood} flood)`], ["Time on air", `sent ${dur(s.airtime)}, heard ${dur(s.rx_airtime)}`], ["Duplicates", `${s.flood_dups} flood, ${s.direct_dups} direct`], ["Queue", s.tx_queue_len]])); },
+  async "path-reset"(k) { await cmd("path_reset", { key: k }); toast("path forgotten: the next message floods"); },
+  async "path-set"(k) { const r = await ask({ title: "SET PATH", text: "The repeaters to go through, in order, by the first bytes of their keys (a1,b2). Blank: direct, no repeater.", ok: "SET", fields: [{ k: "path", label: "Path", value: contact(k).path.join(",") }] }); if (r) { await cmd("path_set", { key: k, path: r.path }); toast("path set"); } },
+  async discover() {
+    put($("near"), `<div class="empty">listening for answers…</div>`);
+    try { const d = await cmd("discover"); near = d.nodes.length ? `<table><thead><tr><th>NODE</th><th>TYPE</th><th class="r">I HEAR IT</th><th class="r">IT HEARS ME</th></tr></thead><tbody>${d.nodes.map(n => `<tr class="row" data-act="node" data-v="${n.key}"><td class="nm">${esc(n.name || n.key.slice(0, 12))}</td><td class="ty">${TYPE[n.type] || ""}</td><td class="r">SNR ${n.snr}</td><td class="r">SNR ${n.snr_there}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">nobody answered</div>`; }
+    catch (e) { near = `<div class="out err">${esc(e.message)}</div>`; }
+    put($("near"), near);
+  },
+  async advert() { await cmd("advert"); toast("advert sent to direct range"); },
+  async "advert-flood"() { if (await ask({ title: "ADVERTISE TO THE WHOLE MESH", text: "Every repeater passes it on. Once in a while is enough.", ok: "SEND" })) { await cmd("advert", { flood: true }); toast("advert sent"); } },
+  here(v, b) { if (!home) return toast("the bunker's location is not set", true); const c = b.closest(".card"); c.querySelector("[data-s=lat]").value = home.lat; c.querySelector("[data-s=lon]").value = home.lon; c.dataset.dirty = 1; },
+  async save(v, b) { await saveCard(b.closest(".card")); },
+  async refresh() { await cmd("refresh"); toast("read"); },
+  async reboot() { if (await ask({ title: "REBOOT THE NODE", text: "It comes back by itself in a few seconds.", ok: "REBOOT" })) { await cmd("reboot"); toast("rebooting"); } },
+  async pin() { const r = await ask({ title: "BLUETOOTH PIN", text: "6 digits, or 0 for a random one on the node's screen.", ok: "SET", fields: [{ k: "pin", label: "PIN" }] }); if (r) { await cmd("set_pin", { pin: r.pin }); toast("PIN set"); } },
+  async "key-out"() { if (await ask({ title: "BACK UP THE PRIVATE KEY", text: "It will be shown on this screen. Whoever has it can read this node's messages and be this node.", ok: "SHOW IT", bad: true })) { const d = await cmd("export_key"); await ask({ title: "PRIVATE KEY", ok: null, html: `<p class="mono">${esc(d.private_key)}</p>` }); } },
+  async "key-in"() { const r = await ask({ title: "RESTORE A PRIVATE KEY", text: "This node becomes the one the key belongs to. Its present identity is lost unless you backed it up.", ok: "RESTORE", bad: true, fields: [{ k: "private_key", label: "Key", ph: "128 hex digits" }] }); if (r) { await cmd("import_key", r); toast("key restored"); } },
+  async wipe() { const r = await ask({ title: "FACTORY RESET", text: `Erases the node: its identity, contacts, channels and settings. This can't be undone. Type its name (${dev().name}) to confirm.`, ok: "ERASE", bad: true, fields: [{ k: "confirm", label: "Name" }] }); if (r) { await cmd("factory_reset", r); toast("erased"); } },
+};
+main.parentNode.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const fn = act[b.dataset.act]; if (fn) doing(b.tagName === "BUTTON" ? b : null, async () => fn(b.dataset.v, b));
+});
+poll();
+</script>
+<script src="/osk.js"></script>
+</body>
+</html>

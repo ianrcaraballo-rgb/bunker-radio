@@ -213,7 +213,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const NAMES = { system: "HEADER · SYSTEM STATUS", power: "POWER", weather: "WEATHER", calendar: "CALENDAR",
-  meshtastic: "MESHTASTIC MESSAGES", water: "WATER" };
+  meshtastic: "MESH MESSAGES", water: "WATER" };
 const ORDER = ["power", "weather", "calendar", "meshtastic", "water", "system"];
 function say(el, text, kind = "") { el.textContent = text; el.className = "msg " + kind; }
 async function getJSON(url) { return (await fetch(url, { cache: "no-store" })).json(); }

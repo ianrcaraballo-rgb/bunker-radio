@@ -221,8 +221,9 @@
   .cover.show { display: flex; }
   .cover small { font-size: 15px; letter-spacing: 2px; color: var(--amber); margin-top: 8px; }
 
-  .softkeys { display: grid; grid-template-columns: repeat(10, 1fr); gap: 8px; height: 54px; }
+  .softkeys { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; height: 54px; }
   .softkeys .key { font-size: 15px; }
+  .softkeys.tight { gap: 6px; } .softkeys.tight .key { font-size: 13px; padding-inline: 2px; white-space: nowrap; }   /* with the BIAS key */
   .fkeys { width: 300px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(4, 1fr); gap: 12px 12px; padding: 4px 0 6px; }
   .tune-col { width: 250px; }
   .tune-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; height: 54px; }
@@ -356,6 +357,7 @@
       <button class="key warn" data-cmd="lockout"><small>Lock</small>OUT</button>
       <button class="key" data-cmd="noise_filter" id="kNr"><small>Noise</small>FILTER<i class="led" id="ledNr"></i></button>
       <button class="key" data-cmd="bw" id="kBw"><small>Filter</small><span id="bwText">BW</span></button>
+      <button class="key" data-cmd="bias_t" id="kBias" style="display:none"><small>Preamp</small><span id="biasText">BIAS-T</span><i class="led" id="ledBias"></i></button>
       <button class="key" data-cmd="mute" id="kMute"><small>Audio</small><span id="muteText">MUTE</span><i class="led" id="ledMute"></i></button>
       <button class="key" data-cmd="settings"><small>Setup</small>⚙ SETUP</button>
       <button class="key power" data-cmd="power" id="kPower"><small>Radio</small><span id="pwrText">⏻ OFF</span></button>
@@ -570,7 +572,8 @@ const ACTIONS = {
   "gain-": () => send({cmd: "gain", dir: -1}), "gain+": () => send({cmd: "gain", dir: 1}),
   "sq-": () => send({cmd: "sq", delta: -1}), "sq+": () => send({cmd: "sq", delta: 1}),
   "scan": () => send({cmd: "scan"}), "skip": () => send({cmd: "skip"}), "lockout": () => send({cmd: "lockout"}),
-  "noise_filter": () => send({cmd: "noise_filter"}), "mute": () => send({cmd: "mute"}),
+  "noise_filter": () => send({cmd: "noise_filter"}),
+  "bias_t": () => send({cmd: "bias_t", on: st.bias_t !== true}), "mute": () => send({cmd: "mute"}),
   "fav": () => { send({cmd: "preset_add"}); flash("SAVED TO FAVORITES"); },
   "groups": () => openPanel(),
   // the console shows the settings page over everything; the face on its own opens it in place
@@ -983,6 +986,7 @@ const TIPS = {
   '[data-cmd="lockout"]': ["LOCK OUT", "While the scan holds a signal: never stop on that frequency again."],
   '[data-cmd="noise_filter"]': ["NOISE FILTER", "Turns down steady hiss, buzz and whistles on AM and SSB. Off sounds most natural (and is best for CW/FT8)."],
   '[data-cmd="bw"]': ["FILTER WIDTH", "How wide a slice around the frequency is heard. Narrower cuts noise at the sides; wider for strong or off-frequency signals. Click for the list, scroll to step."],
+  '[data-cmd="bias_t"]': ["BIAS-T", "Power for a preamp at the receiver's antenna, kept for each receiver. Lit: on. \"BIAS-T ?\": never set here (a network receiver then uses its own setting). Only switch it on for an antenna or preamp made for it."],
   '[data-cmd="mute"]': ["MUTE", "Silences the audio; the radio keeps receiving."],
   '[data-cmd="settings"]': ["SETUP", "Settings: which radio receiver to use (this machine's SDR or one on the network), the location, and the status board's sources."],
   '[data-cmd="power"]': ["RADIO POWER", "Switches the radio on and off (as the Stream Deck RADIO key does)."],
@@ -1251,6 +1255,8 @@ function render() {
   setKnob("volPtr", st.volume); setKnob("sqPtr", st.squelch / 40);
   $("kScan").classList.toggle("on", !!st.scan); $("ledScan").classList.toggle("lit", !!st.scan);
   $("ledNr").classList.toggle("lit", !!st.noise_filter);
+  $("kBias").style.display = st.bias_t == null ? "none" : ""; $("kBias").parentElement.classList.toggle("tight", st.bias_t != null); $("ledBias").classList.toggle("lit", st.bias_t === true);
+  $("biasText").textContent = st.bias_t === "server" ? "BIAS-T ?" : "BIAS-T";
   $("kMute").classList.toggle("on", !!st.muted); $("ledMute").classList.toggle("lit", !!st.muted);
   $("muteText").textContent = st.muted ? "MUTED" : "MUTE";
 

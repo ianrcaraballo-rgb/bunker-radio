@@ -15,6 +15,7 @@ import ctypes
 import json
 import os
 import queue
+import signal
 import socket
 import struct
 import subprocess
@@ -173,6 +174,7 @@ class Radio:
         self.q = queue.Queue(maxsize=self.QUEUE)
         self.leftover = np.empty(0, np.complex64)
         self.failed = False
+        self.bias = False       # this radio has the bias-T on
         self._start_reader()
 
     def _start_reader(self):
@@ -214,6 +216,16 @@ class Radio:
             self.lib.rtlsdr_set_tuner_gain(self.dev, int(round(gain * 10)))  # tenths of a dB
             self.gain = gain
 
+    def set_bias(self, on):
+        """Power up the antenna cable for a preamp (bias-T). The dongle keeps it on after it is closed,
+        so close() switches it off."""
+        try:
+            if self.lib.rtlsdr_set_bias_tee(self.dev, 1 if on else 0) != 0:
+                print("bias-T: the dongle did not accept it", flush=True)
+        except AttributeError:
+            print("bias-T: this RTL-SDR driver does not have it", flush=True)
+        self.bias = on
+
     def tune(self, freq):
         hf = freq < HF_LIMIT
         if hf != self.hf:
@@ -253,6 +265,8 @@ class Radio:
 
     def close(self):
         self._stop_reader()
+        if self.bias:
+            self.set_bias(False)
         self.lib.rtlsdr_close(self.dev)
         self.dev = None
         if self.held:
@@ -328,6 +342,10 @@ class TcpRadio:
         if gain != self.gain:
             self._cmd(0x04, int(round(gain * 10)))
             self.gain = gain
+
+    def set_bias(self, on):
+        """Power up the antenna cable for a preamp (bias-T), at the server's end."""
+        self._cmd(0x0E, 1 if on else 0)
 
     def tune(self, freq):
         hf = freq < HF_LIMIT
@@ -543,6 +561,7 @@ class Remote:
 
     def __init__(self):
         self.client = None
+        self.bias = False                   # start its rtl_tcp with the bias-T on, as the radio had it
         self.request = threading.Event()    # a client wants the dongle
         self.released = threading.Event()   # the radio has let go of it
         self.finished = threading.Event()   # the client has gone
@@ -575,7 +594,8 @@ class Remote:
             if self.released.wait(10):
                 index = sdr_index()
                 proc = subprocess.Popen(
-                    [RTL_TCP, "-a", "127.0.0.1", "-p", str(RTL_TCP_PRIVATE), "-d", str(index or 0)],
+                    [RTL_TCP, "-a", "127.0.0.1", "-p", str(RTL_TCP_PRIVATE), "-d", str(index or 0)]
+                    + (["-T"] if self.bias else []),
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self._relay(conn, self._connect())
         except OSError:
@@ -810,7 +830,7 @@ class Core:
         self.quit = False
         self.groups_rev = 0         # bumped when presets are added/removed from the deck
         self.cfg = {"squelch": {}, "lockouts": [], "birdies": [], "volume": 0.7, "muted": False, "gain": {}, "bands": {},
-                    "noise_filter": True, "filter_bw": {},
+                    "noise_filter": True, "filter_bw": {}, "bias_t": {},
                     "freq": 146_520_000, "mode": "NFM", "step": 12_500, "group": None,
                     "scan": False, "scan_name": None}
         if SETTINGS_FILE.exists():
@@ -859,6 +879,15 @@ class Core:
         band = next((b for b in BANDS if b.name == key), None)
         default = band.squelch if band and band.squelch is not None else MODE_SQUELCH[self.mode]
         return self.cfg["squelch"].get(key, default)
+
+    def bias_key(self):
+        """The receiver the bias-T setting belongs to: "local" for this machine's own dongle, else host:port.
+        Kept per receiver: power that one antenna's preamp needs can harm another antenna."""
+        if self.sim:
+            return None
+        if self.source["source"] != "network":
+            return "local"
+        return f"{self.source['host']}:{self.source['port']}"
 
     def gain_key(self, freq):
         band = band_for(freq)
@@ -1030,7 +1059,7 @@ class Core:
 
     def apply(self, c):
         cmd = c.get("cmd")
-        if self.seek and cmd not in ("sq", "gain", "volume", "mute", "noise_filter", "filter_bw", "entry"):
+        if self.seek and cmd not in ("sq", "gain", "volume", "mute", "noise_filter", "filter_bw", "bias_t", "entry"):
             self.seek = None        # anything that moves the radio ends a SEEK where it started
             self.need_tune = True
         if cmd == "seek":
@@ -1089,6 +1118,13 @@ class Core:
         elif cmd == "noise_filter":
             self.cfg["noise_filter"] = not self.cfg["noise_filter"]
             self.need_tune = True
+        elif cmd == "bias_t":       # "on" picks; without it, toggles (never set here: on)
+            key = self.bias_key()
+            if key:
+                on = bool(c.get("on", not self.cfg["bias_t"].get(key, False)))
+                self.cfg["bias_t"][key] = on
+                if self.radio:
+                    self.radio.set_bias(on)
         elif cmd == "filter_bw":
             widths = FILTER_WIDTHS.get(self.mode)
             if widths:
@@ -1191,6 +1227,9 @@ class Core:
                 "band": band.name if band else "VFO", "step": self.step, "scan": self.scan is not None, "gain": self.shown_gain(),
                 "muted": self.cfg["muted"], "volume": self.cfg["volume"], "noise_filter": self.cfg["noise_filter"],
                 "filter_bw": self.filter_bw(), "filter_widths": FILTER_WIDTHS.get(self.mode, []),
+                # bias-T power at the receiver: true/false once set here, "server" while it was never
+                # touched here (a network receiver then has its own setting); null with --sim
+                "bias_t": self.cfg["bias_t"].get(self.bias_key(), "server") if self.bias_key() else None,
                 "client": self.remote.client if self.remote else None,
                 # for the Stream Deck + touch strip: scope chars ('0' + dB above floor) and its span
                 "scope": self.link.scope_chars, "span": self.link.span, "groups_rev": self.groups_rev,
@@ -1236,6 +1275,9 @@ class Core:
                 self.radio = TcpRadio(self.source["host"], self.source["port"], gain)
             else:
                 self.radio = Radio(gain)
+            bias = self.cfg["bias_t"].get(self.bias_key())
+            if bias is not None:    # never chosen here: leave the receiver's own setting alone
+                self.radio.set_bias(bias)
             self.need_tune = True
             if self.label in ("CHECK USB", "CHECK NETWORK SDR"):
                 self.label = ""
@@ -1258,6 +1300,7 @@ class Core:
             self.radio = None
 
     def do_remote(self):
+        self.remote.bias = self.cfg["bias_t"].get(self.bias_key()) is True
         self.close_radio()
         self.remote.released.set()
         saved_label = self.label
@@ -1604,7 +1647,16 @@ def main():
     ap.add_argument("--port", help="serial port of the Yun display (default: auto-detect)")
     ap.add_argument("--sim", action="store_true", help="simulated signals instead of the dongle")
     args = ap.parse_args()
-    Core(DisplayLink(args.port), AudioOut(AUDIO_DEVICE), sim=args.sim).run()
+    core = Core(DisplayLink(args.port), AudioOut(AUDIO_DEVICE), sim=args.sim)
+
+    def bye(signum, _frame):
+        # stopped (systemctl, the RADIO key): don't leave the antenna powered
+        if isinstance(core.radio, Radio) and core.radio.bias:
+            core.radio.set_bias(False)
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+    signal.signal(signal.SIGTERM, bye)
+    core.run()
 
 
 if __name__ == "__main__":

@@ -28,6 +28,13 @@ the radio's JSON control socket (127.0.0.1:8091), the same one the Stream Deck u
     GET  /mesh/nodes  Meshtastic nodes with a position, for the scope; ?pick=usb|ble|mqtt (the tile's transport)
     GET  /mesh/log    the Meshtastic message log searched: ?q=words&ch=<channel>|direct&limit=200
     GET  /mesh/search the message search page (over the status board)
+    GET  /mesh        the MESH tab: MeshCore (everything its companion apps do) and Meshtastic (to read)
+    GET  /mesh/core?boot=&since=   the MeshCore node: what changed since that revision (meshcore_link.py), and
+                      "local": is this the machine's own screen
+    GET  /mesh/badge  {"on", "phase", "unread", "direct"}: unread MeshCore messages
+    POST /mesh/core   {"cmd", "args"}: a MeshCore command (cmd_* in meshcore_helper.py); answers {"ok", "data"|"error"}
+    POST /mesh/settings  {"network": "meshtastic"|"meshcore"} and/or {"on", "connect", "port", "host", "tcp_port"}
+    GET  /mesh/meshtastic?pick=   one Meshtastic source's messages and nodes
     GET  /adsb        ADS-B radar scope (upper area of the console)
     GET  /adsb/settings  the settings page's ADS-B card, with every source tried now and its state
     POST /adsb/settings  {"source", "range_nm", "shared", "lan", "online_enabled", "online_auto", "radius_nm"}
@@ -80,6 +87,7 @@ from pathlib import Path
 import adsb
 import dmr_inbox
 import location
+import meshcore_link
 import network
 import plan
 import platforms
@@ -130,7 +138,7 @@ PORT = int(os.environ.get("BUNKER_WEB_PORT", "8092"))
 WEB = Path(__file__).with_name("web")
 PAGES = {"/": "console.html", "/console": "console.html", "/radio": "radio.html",
          "/adsb": "adsb.html", "/status": "status.html", "/location/page": "location.html",
-         "/settings": "settings.html", "/mesh/search": "mesh-search.html", "/uconsole": "uconsole.html"}
+         "/settings": "settings.html", "/mesh/search": "mesh-search.html", "/mesh": "mesh.html", "/uconsole": "uconsole.html"}
 # the uConsole remote's launcher, handed out by /uconsole/install (curl ... | bash on the uConsole)
 UCONSOLE = Path(__file__).with_name("deploy") / "uconsole"
 UCONSOLE_FILES = {"bunker-remote.sh": UCONSOLE / "bunker-remote.sh",
@@ -142,7 +150,7 @@ LAYOUT_FILE = Path(__file__).with_name("console.json")   # per machine: {"panels
 PANELS = ("/adsb", "/status")
 # what the face may ask the radio to do: everything the deck and the TFT can, no more
 COMMANDS = {"band", "mode", "scan", "sq", "tune", "step", "step_size", "gain", "volume", "mute",
-            "noise_filter", "filter_bw", "scope_tune", "preset", "scan_group", "skip", "lockout", "entry", "preset_add",
+            "noise_filter", "filter_bw", "bias_t", "scope_tune", "preset", "scan_group", "skip", "lockout", "entry", "preset_add",
             "preset_remove", "seek"}
 KEEPALIVE = 15.0
 RADIO_SERVICE = "bunker-radio.service"
@@ -634,9 +642,9 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 limit = 100
             self._reply(200, json.dumps({"my_id": dmr_inbox.my_id(), "messages": dmr_inbox.messages(limit)}))
-        elif path == "/osk.js":
+        elif path in ("/osk.js", "/qr.js"):
             try:
-                self._reply(200, (WEB / "osk.js").read_bytes(), "text/javascript; charset=utf-8")
+                self._reply(200, (WEB / path[1:]).read_bytes(), "text/javascript; charset=utf-8")
             except OSError:
                 self._reply(404, "missing", "text/plain")
         elif path in ("/network", "/network/wifi"):
@@ -670,6 +678,17 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/mesh/nodes":
             q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
             self._reply(200, json.dumps(status.board().mesh_nodes(q.get("pick", "")), separators=(",", ":")))
+        elif path == "/mesh/meshtastic":
+            q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+            self._reply(200, json.dumps(status.board().meshtastic(q.get("pick", "")), separators=(",", ":")))
+        elif path == "/mesh/badge":
+            self._reply(200, json.dumps(meshcore_link.LINK.badge()))
+        elif path == "/mesh/core":
+            q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+            since = int(q["since"]) if q.get("since", "").isdigit() else 0
+            out = meshcore_link.LINK.state(q.get("boot", ""), since)
+            out.update(local=self._own_screen(), tab=status.board().cfg["meshtastic"].get("tab"))
+            self._reply(200, json.dumps(out, ensure_ascii=False, separators=(",", ":")))
         elif path == "/mesh/log":
             q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
             try:
@@ -703,6 +722,16 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._reply(404, "not found", "text/plain")
 
+    def _same_site(self):
+        """Not a page of some other site in this browser asking (apps send no Origin)."""
+        origin = self.headers.get("Origin")
+        return not origin or urllib.parse.urlparse(origin).netloc == (self.headers.get("Host") or "")
+
+    def _own_screen(self):
+        """Asked from this machine itself, by its own name for itself."""
+        host = (urllib.parse.urlparse("//" + (self.headers.get("Host") or "")).hostname or "").lower()
+        return self.client_address[0] in ("127.0.0.1", "::1") and host in ("127.0.0.1", "localhost", "::1") and self._same_site()
+
     def _body(self):
         n = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(min(n, 8192)))
@@ -718,6 +747,20 @@ class Handler(BaseHTTPRequestHandler):
             except plan.PresetError as e:
                 return self._reply(400, json.dumps({"ok": False, "error": str(e)}))
             except (ValueError, TypeError, json.JSONDecodeError):
+                return self._reply(400, '{"ok":false,"error":"bad request"}')
+        if self.path in ("/mesh/core", "/mesh/settings"):
+            if not self._same_site():
+                return self._reply(403, '{"ok":false,"error":"not from another site"}')
+            try:
+                req = self._body()
+                if self.path == "/mesh/settings":
+                    status.save_mesh(req)
+                    return self._reply(200, '{"ok":true}')
+                data = meshcore_link.LINK.request(str(req.get("cmd")), req.get("args") or {}, self._own_screen())
+                return self._reply(200, json.dumps({"ok": True, "data": data}, ensure_ascii=False))
+            except (meshcore_link.LinkError, status.SettingsError) as e:
+                return self._reply(409, json.dumps({"ok": False, "error": str(e)}))
+            except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
                 return self._reply(400, '{"ok":false,"error":"bad request"}')
         if self.path == "/dmr/settings":
             try:
@@ -934,6 +977,7 @@ def main():
     srv.daemon_threads = True
     if not platforms.IS_LINUX:
         threading.Thread(target=_restart_watch, daemon=True).start()
+    meshcore_link.LINK.apply(status.load_config())      # a MeshCore node is listened to all the time, not only while a page is open
     location.first_start()      # a machine with no position yet finds one
     print(f"radio face on http://{BIND}:{PORT}/", flush=True)
     srv.serve_forever()

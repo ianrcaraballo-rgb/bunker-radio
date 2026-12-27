@@ -9,6 +9,7 @@ from a provider of its own, picked per screen with a right-click on the tile:
   weather     bunker | wunderground (PWS API) | ecowitt (local gateway) | openmeteo | nws | json
   calendar    bunker | google (Google Calendar's "secret address in iCal format") | ics (iCloud or any iCal link)
   meshtastic  bunker | usb | ble | mqtt   (status_mesh.py in venv-status: needs the meshtastic package)
+              | meshcore (a MeshCore companion node: meshcore_link.py, set up in the console's MESH tab)
   water       bunker (bunker-web's /api/water, which the ESP32 sensor POSTs to) | json
   system      bunker | local (this machine's own radio services)
 
@@ -41,6 +42,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import meshcore_link
 import platforms
 
 HERE = Path(__file__).resolve().parent
@@ -73,10 +75,11 @@ DEFAULTS = {
     "calendar": {"provider": "bunker", "days": 30, "max": 8,
                  "google": [],     # [{"name": "Family", "url": "https://calendar.google.com/calendar/ical/.../basic.ics"}]
                  "ics": []},       # [{"name": "Home", "url": "webcal://p..-caldav.icloud.com/published/2/..."}]
-    "meshtastic": {"provider": "bunker", "window_min": 15,
+    "meshtastic": {"provider": "bunker", "window_min": 15, "tab": "meshtastic",   # tab: what the MESH tab opens on
                    "bunker": {"channels": ""},       # the bunker node's channel names, in order (its feed has numbers)
                    "usb": {"port": ""},              # "" = first Meshtastic node found
                    "ble": {"address": ""},
+                   "meshcore": dict(meshcore_link.DEFAULTS),
                    "mqtt": {"host": "mqtt.meshtastic.org", "port": 1883, "user": "meshdev",
                             "password": "large4cats", "region": "US", "area": "", "topic": "", "key": "AQ==",
                             "radius_nm": 60}},     # topic "" = msh/<region>/<area>/#
@@ -87,7 +90,7 @@ PROVIDERS = {
     "power": ["bunker", "powerwall", "solaredge", "enphase", "solarman", "json"],
     "weather": ["bunker", "wunderground", "ecowitt", "openmeteo", "nws", "json"],
     "calendar": ["bunker", "google", "ics"],
-    "meshtastic": ["bunker", "usb", "ble", "mqtt"],
+    "meshtastic": ["bunker", "usb", "ble", "mqtt", "meshcore"],
     "water": ["bunker", "json"],
     "system": ["bunker", "local"],
 }
@@ -112,6 +115,9 @@ FIELDS = {
     ("meshtastic", "bunker"): [("channels", "Channel names in order (0, 1, 2...), comma separated", "text")],
     ("meshtastic", "usb"): [("port", "Serial port (blank: first node found)", "text")],
     ("meshtastic", "ble"): [("address", "Bluetooth address", "text")],
+    ("meshtastic", "meshcore"): [("connect", "Connected by", "select"),
+                                 ("port", "USB port (blank: found by itself)", "text"),
+                                 ("host", "Address on this network (tcp)", "text"), ("tcp_port", "Port (tcp)", "number")],
     ("meshtastic", "mqtt"): [("region", "LoRa region (as set on the nodes)", "select"),
                              ("area", "Area within the region (optional, e.g. PR or FL; blank = whole region)", "text"),
                              ("key", "Channel key (AQ== = the default LongFast channel)", "text"),
@@ -124,7 +130,7 @@ FIELDS = {
 MESH_REGIONS = ["US", "EU_868", "EU_433", "ANZ", "ANZ_433", "NZ_865", "CN", "JP", "KR", "TW", "IN", "TH", "RU",
                 "UA_433", "UA_868", "MY_433", "MY_919", "SG_923", "PH_433", "PH_868", "PH_915", "KZ_433", "KZ_863",
                 "NP_865", "BR_902", "LORA_24"]
-OPTIONS = {("meshtastic", "mqtt", "region"): MESH_REGIONS}
+OPTIONS = {("meshtastic", "mqtt", "region"): MESH_REGIONS, ("meshtastic", "meshcore", "connect"): ["usb", "tcp"]}
 # shown under each SET UP form
 HELP = {
     ("calendar", "google"): "One line per calendar: Name | link. Best is the calendar's 'Secret address in iCal format' "
@@ -151,6 +157,8 @@ HELP = {
                               "(e.g. LongFast, Channel 1, E-comm2, Lizardi2). Blank: Channel 0, Channel 1...",
     ("meshtastic", "usb"): "Plug a Meshtastic node into a USB port. Leave the port blank to find it.",
     ("meshtastic", "ble"): "The node's Bluetooth address (pair it once with: bluetoothctl).",
+    ("meshtastic", "meshcore"): "A MeshCore companion node: USB companion firmware on a USB port, or Wi-Fi companion "
+                                "firmware by its address (tcp). Everything else is in the console's MESH tab.",
     ("meshtastic", "mqtt"): "Messages heard by nodes that upload to the internet. Pick the region your area's nodes use; "
                             "the area narrows it to a state or country channel if your community uses one. "
                             "The server, user and password are those of the public Meshtastic server unless you run your own.",
@@ -162,9 +170,9 @@ LOCAL_SERVICES = (("bunker-radio.service", "Radio"), ("bunker-radio-web.service"
                   ("bunker-deck.service", "Stream Deck"))
 LABELS = {"bunker": "BUNKER", "powerwall": "POWERWALL", "solaredge": "SOLAREDGE", "enphase": "ENPHASE", "solarman": "SOLARMAN",
           "json": "JSON URL", "wunderground": "WUNDERGROUND", "ecowitt": "ECOWITT", "openmeteo": "OPEN-METEO",
-          "nws": "NWS", "ics": "ICAL / ICLOUD", "google": "GOOGLE", "usb": "USB NODE", "ble": "BLUETOOTH", "mqtt": "MQTT", "local": "THIS MACHINE"}
+          "nws": "NWS", "ics": "ICAL / ICLOUD", "google": "GOOGLE", "usb": "USB NODE", "ble": "BLUETOOTH", "mqtt": "MQTT", "meshcore": "MESHCORE", "local": "THIS MACHINE"}
 EVERY = {"bunker": 15, "powerwall": 10, "solaredge": 300, "enphase": 15, "solarman": 120, "json": 10, "wunderground": 120,
-         "ecowitt": 30, "openmeteo": 600, "nws": 600, "ics": 900, "google": 900, "usb": 3, "ble": 3, "mqtt": 3, "local": 10}
+         "ecowitt": 30, "openmeteo": 600, "nws": 600, "ics": 900, "google": 900, "usb": 3, "ble": 3, "mqtt": 3, "meshcore": 3, "local": 10}
 WANT_FOR = 90          # keep polling a provider this long after a screen last asked for it
 STALE = 3600           # forget data this old when its provider keeps failing
 
@@ -321,6 +329,8 @@ def save_settings(req):
         if (section, p, key) == ("meshtastic", "mqtt", "area"):
             v = re.sub(r"[^A-Za-z0-9_-]", "", v)[:20]
         clean[key] = v
+    if (section, p) == ("meshtastic", "meshcore"):
+        clean["on"] = True
 
     def change(d):
         node = d.setdefault(section, {})
@@ -1125,6 +1135,14 @@ def ics_calendar(cfg, key="ics"):
 
 # ---------------------------------------------------------------- meshtastic (helper process)
 
+def meshcore_port(cfg):
+    """The serial port the MeshCore companion has (or is set to), or ""."""
+    c = cfg["meshtastic"].get("meshcore") or {}
+    if not c.get("on") or c.get("connect") == "tcp":
+        return ""
+    return c.get("port") or (meshcore_link.LINK.parts.get("link") or {}).get("port") or ""
+
+
 class MeshHelper:
     """status_mesh.py, run with venv-status's Python, one per transport in use (two screens may
     show different ones: a USB node here, MQTT there), each writing its state to a file."""
@@ -1149,6 +1167,8 @@ class MeshHelper:
             conf = dict(cfg["meshtastic"][transport], window_min=cfg["meshtastic"].get("window_min", 15), log=str(MESH_LOG))
             if transport == "mqtt":
                 conf["home"] = home()
+            if transport == "usb":
+                conf["avoid"] = meshcore_port(cfg)      # the MeshCore node looks just like a Meshtastic one
             self.procs[transport] = subprocess.Popen(
                 [str(MESH_PY), str(MESH_HELPER), transport, json.dumps(conf), str(self.file(transport))],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -1265,6 +1285,11 @@ def fetch(section, provider, cfg):
                 "json": lambda: json_url(s["json"], "weather")}[provider]()
     if section == "calendar":
         return ics_calendar(cfg, provider)
+    if (section, provider) == ("meshtastic", "meshcore"):
+        try:
+            return meshcore_link.LINK.tile()
+        except meshcore_link.LinkError as e:
+            raise Fail(str(e)) from None
     if section == "meshtastic":
         return MESH.read(provider, cfg)
     if section == "water":
@@ -1288,6 +1313,11 @@ def configured(section, provider, cfg):
         return False, "add calendars"
     if section == "meshtastic" and provider in ("usb", "ble", "mqtt") and not MESH_PY.exists():
         return False, "needs venv-status"
+    if (section, provider) == ("meshtastic", "meshcore"):
+        if not meshcore_link.python():
+            return False, "package not installed"
+        if not s.get("on"):
+            return False, "connect it in the MESH tab"
     if (section, provider) == ("meshtastic", "ble") and not Path("/sys/class/bluetooth").exists():
         return False, "no Bluetooth here"
     return True, ""
@@ -1298,6 +1328,7 @@ class Board:
         self.cfg = load_config()
         self.mtime = self._mtime()
         self.lock = threading.Lock()
+        self.far_nodes = {"nodes": [], "tried": -99, "busy": False}      # the bunker's, for the MESH tab
         self.slots = {}          # (section, provider) -> dict(ok, msg, data, at, tried, wanted, busy)
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -1316,6 +1347,7 @@ class Board:
                 for s in self.slots.values():
                     s["tried"] = 0
             MESH.stop()
+            meshcore_link.LINK.apply(self.cfg)
 
     def _slot(self, key):
         return self.slots.setdefault(key, {"ok": False, "msg": "starting", "data": None, "at": 0, "tried": 0,
@@ -1421,6 +1453,11 @@ class Board:
         want = pick if pick in provs else self.cfg["meshtastic"].get("provider")
         if want not in provs:
             return {"ok": False, "nodes": [], "msg": "no Meshtastic source picked on the board"}
+        if want == "meshcore":
+            try:
+                return {"ok": True, "msg": "", "transport": want, "nodes": meshcore_link.LINK.nodes(), "time": time.time()}
+            except meshcore_link.LinkError as e:
+                return {"ok": False, "msg": f"meshcore: {e}", "nodes": []}
         if want == "bunker":
             try:
                 return {"ok": True, "msg": "", "transport": "bunker", "nodes": bunker_mesh_nodes(self.cfg), "time": time.time()}
@@ -1436,6 +1473,87 @@ class Board:
                 threading.Thread(target=self._refresh, args=(key,), daemon=True).start()
             ok, msg, data = s["ok"], s["msg"], s["data"]
         return {"ok": ok, "msg": msg, "transport": want, "nodes": (data or {}).get("nodes") or [], "time": time.time()}
+
+    def meshtastic(self, pick=""):
+        """The MESH tab's Meshtastic side: one source's messages and nodes (read only here)."""
+        self._reload()
+        provs = [p for p in providers("meshtastic", self.cfg) if p != "meshcore"]
+        own = self.cfg["meshtastic"].get("provider")
+        ready = [p for p in provs if configured("meshtastic", p, self.cfg)[0]]
+        want = pick if pick in provs else own if own in provs else ready[0] if ready else ""
+        out = {"source": want, "ok": False, "msg": "no Meshtastic source set up", "data": None, "nodes": [],
+               "sources": [{"id": p, "label": LABELS[p], "ready": p in ready} for p in provs]}
+        if not want:
+            return out
+        key, now = ("meshtastic", want), time.monotonic()
+        with self.lock:
+            s = self._slot(key)
+            first, s["wanted"] = s["wanted"] == 0, now
+            if first and not s["busy"]:
+                s["busy"], s["tried"] = True, now
+                threading.Thread(target=self._refresh, args=(key,), daemon=True).start()
+            out.update(ok=s["ok"], msg=s["msg"], data=s["data"])
+        if want != "bunker":
+            out["nodes"] = self.mesh_nodes(want).get("nodes") or []
+            return out
+        with self.lock:                  # the bunker's node list can take many seconds: never wait for it
+            n = self.far_nodes
+            if not n["busy"] and now - n["tried"] > 30:
+                n["busy"], n["tried"] = True, now
+                threading.Thread(target=self._far_nodes, daemon=True).start()
+            out["nodes"] = n["nodes"]
+        return out
+
+    def _far_nodes(self):
+        got = self.mesh_nodes("bunker")
+        with self.lock:
+            n = self.far_nodes
+            n["busy"], n["tried"] = False, time.monotonic()
+            if got.get("ok"):
+                n["nodes"] = got["nodes"]
+
+
+def save_mesh(req):
+    """The MESH tab's own choices: {"network": "meshtastic"|"meshcore"} and, for the MeshCore node,
+    {"on", "connect", "port", "host", "tcp_port"}."""
+    import location
+    conf = {}
+    if "on" in req:
+        conf["on"] = bool(req["on"])
+    if "connect" in req:
+        if req["connect"] not in ("usb", "tcp"):
+            raise SettingsError("connect by usb or tcp")
+        conf["connect"] = req["connect"]
+    if "port" in req:
+        conf["port"] = str(req["port"] or "").strip()
+        if conf["port"] and not re.fullmatch(r"(/dev/[\w./:+-]{1,200}|COM\d{1,3})", conf["port"], re.I):
+            raise SettingsError("that is not a serial port")
+    if "host" in req:
+        conf["host"] = str(req["host"] or "").strip()
+        if conf["host"] and not re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", conf["host"]):
+            raise SettingsError("that is not an address")
+    if "tcp_port" in req:
+        try:
+            conf["tcp_port"] = int(req["tcp_port"] or 5000)
+        except (TypeError, ValueError):
+            raise SettingsError("port: not a number") from None
+        if not 0 < conf["tcp_port"] < 65536:
+            raise SettingsError("port: 1 to 65535")
+    network = req.get("network")
+    if network not in (None, "meshtastic", "meshcore"):
+        raise SettingsError("meshtastic or meshcore")
+
+    def change(d):
+        node = d.get("meshtastic")
+        if not isinstance(node, dict):
+            node = d["meshtastic"] = {}
+        if network:
+            node["tab"] = network
+        if conf:
+            mc = node.get("meshcore")
+            node["meshcore"] = {**(mc if isinstance(mc, dict) else {}), **conf}
+    location.update_json(CONFIG_FILE, change)
+    board()._reload()
 
 
 BOARD = None

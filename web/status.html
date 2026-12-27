@@ -354,7 +354,7 @@ function drawMessage() {
   if (!opts.some(o => o[0] === meshChan)) meshChan = "all";
   if (sel.value !== meshChan) sel.value = meshChan;
   sel.hidden = !d;
-  $("srchbtn").hidden = !d0 || (sect("meshtastic") || {}).provider === "bunker";
+  $("srchbtn").hidden = !d0 || ["bunker", "meshcore"].includes((sect("meshtastic") || {}).provider);
   const shown = msgs.filter(m => meshChan === "all" || (meshChan === "direct" ? m.private : "ch:" + String(m.channel ?? "") === meshChan));
   const foot = d && !d.dmrOnly ? `<div class="msgfoot">△ ${f(d.active_nodes)} NODES ACTIVE · ${f(d.window_min)} MIN${d.online === false ? ' · <span class="red">NODE OFFLINE</span>' : ""}</div>` : "";
   const html = shown.length
@@ -438,7 +438,7 @@ async function poll() {
 /* ---------- right-click provider menu ---------- */
 const menu = $("menu");
 let menuSec = null;
-const NAMES = { system: "SYSTEM STATUS", power: "POWER", weather: "WEATHER", calendar: "CALENDAR", meshtastic: "MESSAGES · MESHTASTIC", water: "WATER" };
+const NAMES = { system: "SYSTEM STATUS", power: "POWER", weather: "WEATHER", calendar: "CALENDAR", meshtastic: "MESSAGES · MESH", water: "WATER" };
 function renderMenu() {
   if (!menuSec || !snap) return;
   const s = snap.sections[menuSec];
