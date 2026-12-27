@@ -36,6 +36,7 @@
   .pill { display: inline-block; min-width: 18px; padding: 0 5px; line-height: 16px; border-radius: 9px; font-size: 11px; text-align: center;
     background: var(--phos-dim); color: #061006; letter-spacing: 0; font-weight: 700; }
   .pill.dm { background: var(--red); color: #fff; }
+  .pill.mute { background: #2b2f22; color: var(--silk-dim); }
   .state { margin-left: auto; font-size: 12px; color: var(--silk-dim); text-align: right; }
   .state b { color: var(--silk); } .state .up { color: var(--phos); } .state .down { color: var(--red); }
   .view { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 8px; }
@@ -96,6 +97,10 @@
   .tools .col { display: grid; gap: 8px; grid-template-rows: 1fr 1fr; min-height: 0; }
   .pk { font-size: 12px; } .pk td { padding: 4px 8px; }
   #map { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  #live { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #lv { position: absolute; left: 10px; top: 10px; width: min(330px, calc(100% - 270px)); font-size: 11px; color: var(--silk); }
+  .lvp { background: rgba(6,16,6,.85); border-radius: 6px; padding: 5px 8px; margin-bottom: 4px; cursor: pointer; } .lvp span { color: var(--silk-dim); }
+  .lvp div { color: var(--phos-dim); margin-top: 2px; max-height: 2.6em; overflow: hidden; }
   .mapbar { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; }
   /* dialog and toast */
   .veil { position: fixed; inset: 0; background: rgba(4,5,3,.8); display: flex; align-items: center; justify-content: center; padding: 10px; z-index: 20; }
@@ -109,6 +114,7 @@
   @media (max-width: 1100px) { .detail { width: 380px; } .convs { width: 240px; } .hide-m { display: none; } }
   @media (max-width: 760px) {
     .view.split > .pane { width: 100%; flex: 1; } .view.split:not(.open) > .pane:last-child { display: none; } .view.split.open > .pane:first-child { display: none; }
+    #lv { top: auto; bottom: 28px; width: calc(100% - 20px); }
     .back { display: inline-block; } .tools { display: block; overflow-y: auto; } .tools .pane { height: 60vh; margin-bottom: 8px; } .tools .col { display: block; }
     .state { width: 100%; margin: 0; text-align: left; } .tabs { margin-left: 0; }
   }
@@ -135,7 +141,7 @@ const store = {
   set(k, v) { try { localStorage.setItem("mesh." + k, JSON.stringify(v)); } catch (e) {} },
 };
 const utf8 = s => new TextEncoder().encode(s).length;
-const S = { net: null, boot: "", rev: 0, on: false, installed: true, local: false, conf: {}, p: { link: {}, device: {}, channels: [], contacts: [], found: [], convs: {} } };
+const S = { net: null, boot: "", rev: 0, on: false, installed: true, local: false, conf: {}, p: { link: {}, device: {}, channels: [], contacts: [], found: [], convs: {}, notify: {} } };
 let tab = store.get("tab", "chats"), conv = store.get("conv", ""), sel = "", filter = "all", sortBy = store.get("sort", "heard"), query = "";
 let msgs = [], more = false, msgKey = "", results = {}, cli = {}, home = null, down = false;
 const online = () => S.p.link.phase === "online";
@@ -211,6 +217,7 @@ async function poll() {
       if (first) { S.net = store.get("net", d.tab === "meshcore" || d.on ? "meshcore" : "meshtastic"); build(); }
       else if (Object.keys(d.parts).length) refresh(d.parts);
       if (S.net === "meshcore" && tab === "tools") pollPackets();
+      if (S.net === "meshcore" && tab === "map" && live) pollLive();
     } catch (e) { down = true; }
     drawState();
   }
@@ -231,7 +238,7 @@ function refresh(parts) {
 
 /* ---------- frame ---------- */
 const TABS = [["chats", "CHATS"], ["nodes", "NODES"], ["map", "MAP"], ["tools", "TOOLS"], ["mine", "MY NODE"]];
-function unread() { let n = 0, dm = 0; for (const [k, c] of Object.entries(S.p.convs)) { n += c.unread; if (k.startsWith("dm:")) dm += c.unread; } return [n, dm]; }
+function unread() { let n = 0, dm = 0; for (const [k, c] of Object.entries(S.p.convs)) { n += c.ping; if (k.startsWith("dm:")) dm += c.ping; } return [n, dm]; }
 function drawTabs() {
   $("nMt").classList.toggle("on", S.net === "meshtastic"); $("nMc").classList.toggle("on", S.net === "meshcore");
   if (S.net !== "meshcore" || gate()) return put($("tabs"), "");
@@ -298,7 +305,7 @@ function buildChats() {
 function drawConvs() {
   const cs = S.p.convs, row = (k, name, icon) => {
     const c = cs[k] || {}, l = c.last;
-    return `<button class="cv${k === conv ? " on" : ""}" data-act="conv" data-v="${esc(k)}"><div class="a"><span class="nm">${icon}${esc(name)}</span>${c.unread ? `<span class="pill${k.startsWith("dm:") ? " dm" : ""}">${c.unread}</span>` : ""}</div>` +
+    return `<button class="cv${k === conv ? " on" : ""}" data-act="conv" data-v="${esc(k)}"><div class="a"><span class="nm">${icon}${esc(name)}</span>${{ none: `<span class="ty" title="no notifications">🔕</span>`, me: `<span class="ty" title="notifies when addressed to me">@</span>` }[S.p.notify[k]] || ""}${c.unread ? `<span class="pill${!c.ping ? " mute" : k.startsWith("dm:") ? " dm" : ""}">${c.ping || c.unread}</span>` : ""}</div>` +
       `<div class="b">${l ? `${hm(l.held || l.at)} ${esc((l.out ? "me" : l.who) + ": " + l.text)}` : "no messages yet"}</div></button>`;
   };
   const inChan = new Set(S.p.channels.map(c => c.conv)), rooms = S.p.contacts.filter(c => c.type === "room"), last = k => ((cs[k] || {}).last || {}).at || 0;
@@ -313,6 +320,7 @@ function drawHead() {
   if (!conv) return put($("chead"), "");
   const i = convInfo(conv);
   put($("chead"), `<button class="plain back" data-act="back">‹</button><span class="t">${esc(i.name)}</span><span class="s">${esc(i.sub)}</span>` +
+    (i.gone ? "" : `<select id="notify" title="which messages count as a notification">${[["all", "🔔 ALL MESSAGES"], ["me", "@ ADDRESSED TO ME"], ["none", "🔕 NONE"]].filter(([v]) => v !== "me" || i.ch || i.c.type === "room").map(([v, t]) => `<option value="${v}"${v === (S.p.notify[conv] || "all") ? " selected" : ""}>${t}</option>`).join("")}</select>`) +
     (i.ch ? `<button class="plain" data-act="chan-share">SHARE</button><button class="plain" data-act="chan-del">REMOVE</button>` : "") +
     (i.c ? `<button class="plain" data-act="node" data-v="${i.c.key}">DETAILS</button>` : "") +
     (S.p.convs[conv] ? `<button class="plain" data-act="conv-clear">CLEAR</button>` : ""));
@@ -442,7 +450,7 @@ const traceHtml = d => d.hops.length ? d.hops.map(h => `${esc(h.name || h.hash)}
 /* ---------- map ---------- */
 let coast = null, view = null, drag = null;
 function buildMap() {
-  main.innerHTML = `<div class="pane" style="flex:1;position:relative;overflow:hidden"><canvas id="map"></canvas><div class="mapbar"><button class="plain" data-act="zoom" data-v="1.5">+</button><button class="plain" data-act="zoom" data-v="0.667">−</button><button class="plain" data-act="fit">FIT</button></div></div>`;
+  main.innerHTML = `<div class="pane" style="flex:1;position:relative;overflow:hidden"><canvas id="map"></canvas><canvas id="live"></canvas><div id="lv" hidden></div><div class="mapbar"><button class="plain" data-act="live" id="lvb">● LIVE</button><button class="plain" data-act="zoom" data-v="1.5">+</button><button class="plain" data-act="zoom" data-v="0.667">−</button><button class="plain" data-act="fit">FIT</button></div></div>`;
   const c = $("map");
   c.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY, v: { ...view }, moved: false }; c.setPointerCapture(e.pointerId); };
   c.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 4) drag.moved = true; if (drag.moved) { view.x = drag.v.x - dx / view.k; view.y = drag.v.y + dy / view.k; drawMap(); } };
@@ -451,6 +459,7 @@ function buildMap() {
     drag = null;
   };
   c.onwheel = e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2); };
+  showLive();
   if (!coast) fetch("/adsb/map.json").then(r => r.json()).then(m => { coast = m; drawMap(); }).catch(() => {});
   drawMap();
 }
@@ -468,7 +477,7 @@ function drawMap() {
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     view = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, k: Math.min(w / Math.max(x1 - x0, .02), h / Math.max(y1 - y0, .02)) * .82 };
   }
-  const P = (la, lo) => [w / 2 + (lo * cos - view.x) * view.k, h / 2 - (la - view.y) * view.k];
+  const P = c._P = (la, lo) => [w / 2 + (lo * cos - view.x) * view.k, h / 2 - (la - view.y) * view.k];
   if (coast) {
     g.strokeStyle = "rgba(110,190,90,.6)"; g.lineWidth = 1; g.beginPath();
     for (const l of view.k > 300 ? coast.coast_fine : coast.coast_coarse) l.forEach(([a, o], i) => { const [x, y] = P(a, o); i ? g.lineTo(x, y) : g.moveTo(x, y); });
@@ -492,6 +501,83 @@ function drawMap() {
     c._pts.push({ x, y, n });
   }
   g.globalAlpha = 1; g.textAlign = "left"; [["repeater", "repeater"], ["chat", "chat"], ["room", "room"], ["sensor", "sensor"]].forEach(([k, t], i) => { g.fillStyle = COL[k]; g.fillText("■ " + t, 12 + i * 92, h - 12); });
+  drawLive();
+}
+
+/* ---------- map: live packets ----------
+   Each packet the node hears carries the repeaters it came through. It is drawn from its sender (when
+   that is known) through them to this node; a repeater whose place isn't known leaves a dashed leg. */
+const LEG = 650, FADE = 6000;
+const KIND = { GRP_TXT: ["CHANNEL", "#8dff6e"], GRP_DATA: ["CHANNEL DATA", "#8dff6e"], TEXT_MSG: ["DIRECT MSG", "#7fd0ff"], ADVERT: ["ADVERT", "#ff8ad8"], ACK: ["ACK", "#c9cdb4"], PATH: ["PATH", "#c9cdb4"], REQ: ["REQUEST", "#ffd76e"], ANON_REQ: ["REQUEST", "#ffd76e"], RESPONSE: ["ANSWER", "#ffd76e"], TRACE: ["TRACE", "#c9cdb4"], CONTROL: ["CONTROL", "#c9cdb4"] };
+const kindOf = p => KIND[p.type] || ["OTHER", "#c9cdb4"];
+let live = store.get("live", false), lvN = 0, lvAt = 0, lvBusy = false, heardPk = [], runs = [], lvRaf = 0;
+function repeaterOf(h) { const r = [...S.p.contacts, ...S.p.found].filter(n => n.key.startsWith(h) && (n.type === "repeater" || n.type === "room")); return r.length === 1 ? r[0] : null; }
+function stopsOf(p) {
+  const d = dev(), h = here(), me = { name: d.name, ...(h || {}), me: true }, flood = p.route.endsWith("FLOOD"), out = [];
+  if (p.src) out.push(p.src === d.key ? me : [...S.p.contacts, ...S.p.found].find(n => n.key === p.src) || { name: p.about || p.src.slice(0, 8) });
+  for (const k of p.path) out.push(repeaterOf(k) || { name: k + "?" });
+  if (flood || !p.path.length) out.push(me);           // a routed packet's path is what it still has to go: it isn't for this node
+  return out;
+}
+function play(p, wait = 0) {
+  const pts = []; let gap = false;
+  for (const s of stopsOf(p)) { if (!s.lat) { gap = true; continue; } pts.push({ lat: s.lat, lon: s.lon, name: s.name, gap: gap && pts.length > 0 }); gap = false; }
+  if (!pts.length) return;
+  runs.push({ pts, col: kindOf(p)[1], t0: performance.now() + wait }); if (runs.length > 60) runs.shift();
+  if (!lvRaf) lvRaf = requestAnimationFrame(liveFrame);
+}
+function liveFrame() { lvRaf = 0; drawLive(); if (runs.length && $("live")) lvRaf = requestAnimationFrame(liveFrame); }
+function drawLive() {
+  const c = $("live"), m = $("map"); if (!c || !m._P) return;
+  if (c.width !== m.width || c.height !== m.height) { c.width = m.width; c.height = m.height; }
+  const g = c.getContext("2d"), dpr = devicePixelRatio || 1, now = performance.now();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, c.width, c.height); g.font = "12px DejaVu Sans Mono, monospace";
+  runs = runs.filter(r => now < r.t0 + (r.pts.length - 1) * LEG + FADE);
+  for (const r of runs) {
+    const q = r.pts.map(p => m._P(p.lat, p.lon)); g.strokeStyle = g.fillStyle = r.col;
+    q.forEach(([x, y], i) => {
+      const at = r.t0 + i * LEG, age = now - at;
+      if (i) {
+        const [a, b] = q[i - 1], f = Math.min(1, (age + LEG) / LEG);
+        if (f > 0) {
+          const X = a + (x - a) * f, Y = b + (y - b) * f;
+          g.globalAlpha = age < 0 ? .85 : .75 * Math.max(0, 1 - age / FADE); g.lineWidth = 2; g.setLineDash(r.pts[i].gap ? [4, 6] : []);
+          g.beginPath(); g.moveTo(a, b); g.lineTo(X, Y); g.stroke(); g.setLineDash([]);
+          if (f < 1) { g.globalAlpha = .3; g.beginPath(); g.arc(X, Y, 9, 0, 7); g.fill(); g.globalAlpha = 1; g.beginPath(); g.arc(X, Y, 4, 0, 7); g.fill(); }
+        }
+      }
+      if (age >= 0 && age < 1000) { g.globalAlpha = 1 - age / 1000; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 7 + age / 60, 0, 7); g.stroke(); }
+    });
+  }
+  g.globalAlpha = 1;
+}
+function showLive() {
+  const b = $("lvb"), v = $("lv"); if (!b) return;
+  b.className = live ? "" : "plain"; v.hidden = !live;
+  if (!live) { runs = []; drawLive(); return; }
+  lvAt = 0; drawHeard(); pollLive();
+}
+/* the last packets, copies of one packet together; a tap plays it again */
+function drawHeard() {
+  const by = new Map(); for (const p of heardPk) { const k = p.h + p.type; if (!by.has(k)) by.set(k, []); by.get(k).push(p); }
+  const rows = [...by.entries()].reverse().slice(0, innerWidth < 760 ? 2 : 5);
+  put($("lv"), rows.map(([k, ps]) => { const p = ps[ps.length - 1], [t, col] = kindOf(p);
+    return `<div class="lvp" data-act="replay" data-v="${esc(k)}"><b style="color:${col}">● ${t}</b> ${esc(p.about)} <span>${new Date(ps[0].t * 1000).toLocaleTimeString("en-GB")}${ps.length > 1 ? ` · heard ${ps.length}×` : ""}</span><div>${esc(stopsOf(p).map(s => s.name).join(" › "))}</div></div>`; }).join("") || `<div class="lvp">LISTENING…</div>`);
+}
+async function pollLive() {
+  if (lvBusy) return; lvBusy = true;
+  try {
+    const d = await cmd("packets", { since: lvN }), now = Date.now();
+    if (d.n < lvN) { lvN = 0; heardPk = []; lvAt = 0; }
+    else {
+      lvN = d.n; heardPk = heardPk.concat(d.packets).slice(-60);
+      if (d.packets.length) {
+        drawHeard();
+        if (now - lvAt < 10000) for (const p of d.packets) play(p, Math.min(4000, (p.t - d.packets[0].t) * 1000));      // not what piled up while nobody looked
+      }
+      lvAt = now;
+    }
+  } catch (e) {} lvBusy = false;
 }
 addEventListener("resize", () => { if (tab === "map") drawMap(); });
 
@@ -509,6 +595,7 @@ async function pollPackets() {
   if (pkBusy || !$("pk")) return; pkBusy = true;
   try {
     const d = await cmd("packets", { since: pkN });
+    if (d.n < pkN) { pkN = 0; pkBusy = false; return; }          // the service restarted and counts afresh
     if (d.packets.length || !pkN) {
       pkN = d.n; packets = d.packets.reverse().concat(packets).slice(0, 200);
       put($("pk"), packets.length ? `<table class="pk"><thead><tr><th>TIME</th><th>TYPE</th><th>ROUTE</th><th class="r">SNR</th><th class="r">RSSI</th><th>VIA</th><th>ABOUT</th></tr></thead><tbody>` + packets.map(p => `<tr><td>${new Date(p.t * 1000).toLocaleTimeString("en-GB")}</td><td>${p.type === "UNK" ? "OTHER" : esc(p.type)}</td><td class="ty">${esc(p.route)}</td><td class="r">${p.snr ?? ""}</td><td class="r">${p.rssi ?? ""}</td><td class="ty">${p.path.length ? esc(p.path.slice(-4).join(" ")) : "direct"}</td><td class="nm">${esc(p.about)}</td></tr>`).join("") + "</tbody></table>" : `<div class="empty">LISTENING…</div>`);
@@ -564,7 +651,10 @@ function drawStats() {
   put($("stats"), kv(r));
 }
 main.addEventListener("input", e => { const c = e.target.closest(".card"); if (c && (e.target.dataset.s || e.target.dataset.var)) c.dataset.dirty = 1; });
-main.addEventListener("change", e => { if (e.target.id === "cHow") showConn(); });
+main.addEventListener("change", e => {
+  if (e.target.id === "cHow") showConn();
+  if (e.target.id === "notify") doing(null, async () => { try { await cmd("notify", { conv, mode: e.target.value }); toast("saved"); } catch (x) { $("chead")._h = null; drawHead(); throw x; } });
+});
 async function saveCard(card) {
   const a = {}, d = dev();
   for (const e of card.querySelectorAll("[data-s]")) {
@@ -622,6 +712,7 @@ const act = {
   conv(v) { openConv(v); },
   sort(v) { sortBy = v; store.set("sort", v); drawNodes(); },
   node(v) { sel = v; if (tab !== "nodes") { tab = "nodes"; store.set("tab", tab); filter = "all"; build(); } else { drawNodes(); drawDetail(); } main.classList.add("open"); },
+  live() { live = !live; store.set("live", live); showLive(); }, replay(v) { const ps = heardPk.filter(p => p.h + p.type === v); ps.forEach(p => play(p, Math.min(4000, (p.t - ps[0].t) * 1000))); },
   zoom(v) { zoom(+v); }, fit() { view = null; drawMap(); },
   mention(v) { const t = $("text"); if (!t || $("send").hidden) return; t.value = `@[${v}] ` + t.value; t.focus(); drawLeft(); },
   async retry(v) { const m = msgs.find(m => m.id === v); if (m) await sendText(m.text); },

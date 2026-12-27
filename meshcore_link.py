@@ -141,8 +141,9 @@ class Link:
         with self.lock:
             convs = self.parts.get("convs") or {}
             return {"on": bool(self.conf["on"]), "phase": (self.parts.get("link") or {}).get("phase", "off"),
-                    "unread": sum(c["unread"] for c in convs.values()),
-                    "direct": sum(c["unread"] for k, c in convs.items() if k.startswith("dm:"))}
+                    # what notifies, by each chat's setting; "all" counts every message not read
+                    "unread": sum(c["ping"] for c in convs.values()), "all": sum(c["unread"] for c in convs.values()),
+                    "direct": sum(c["ping"] for k, c in convs.items() if k.startswith("dm:"))}
 
     def call(self, cmd, args=None, timeout=SLOW):
         with self.lock:

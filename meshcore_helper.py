@@ -8,13 +8,14 @@ screens ask. One JSON object per line:
 
   stdin   {"id": 7, "cmd": "send", "args": {...}}          -> cmd_send() below
   stdout  {"id": 7, "ok": true, "data": ...} or {"id": 7, "ok": false, "error": "..."}
-          {"part": "link"|"device"|"channels"|"contacts"|"found"|"convs", "data": ...}   when it changes
+          {"part": "link"|"device"|"channels"|"contacts"|"found"|"convs"|"notify", "data": ...}   when it changes
 
 It ends when stdin closes. Its one argument is the connection:
   {"connect": "usb"|"tcp", "port": "", "host": "", "tcp_port": 5000, "avoid": [...], "data": "<folder>"}
 
 Kept in the data folder: meshcore-messages.jsonl (every message, sent or received; the last line
-with an id wins) and meshcore-state.json (what has been read, the nodes heard but not added).
+with an id wins) and meshcore-state.json (what has been read, which chats notify, the nodes heard
+but not added).
 Channel secrets, the node's private key and its Bluetooth PIN never go out in the parts: only the
 answers to `channel_secret` and `export_key` carry one, and the bridge gives those only to this
 machine's own screen.
@@ -132,6 +133,7 @@ class Store:
     def __init__(self):
         self.msgs, self.by_id, self.seq = [], {}, 0
         self.read, self.found = {}, {}
+        self.notify = {}                        # conv -> "me" | "none"; the rest notify of every message
         DATA.mkdir(parents=True, exist_ok=True)
         lines = 0
         try:
@@ -162,6 +164,7 @@ class Store:
         try:
             d = json.loads(STATE.read_text())
             self.read, self.found = dict(d.get("read") or {}), dict(d.get("found") or {})
+            self.notify = dict(d.get("notify") or {})
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -182,7 +185,7 @@ class Store:
 
     def save_state(self):
         tmp = STATE.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"read": self.read, "found": self.found}, ensure_ascii=False))
+        tmp.write_text(json.dumps({"read": self.read, "found": self.found, "notify": self.notify}, ensure_ascii=False))
         os.replace(tmp, STATE)
 
     def add(self, conv, who, text, mine=False, **extra):
@@ -198,14 +201,18 @@ class Store:
         self.save(m)
         return m
 
-    def convs(self):
-        out = {}
+    def convs(self, me=""):
+        """conv -> unread, ping (the unread ones it notifies of), count, last."""
+        out, named = {}, re.compile(r"(?<!\w)" + re.escape(me) + r"(?!\w)", re.I) if me else None
         for m in self.msgs:
-            c = out.setdefault(m["conv"], {"unread": 0, "count": 0})
+            c = out.setdefault(m["conv"], {"unread": 0, "ping": 0, "count": 0})
             c["count"] += 1
             c["last"] = m
             if not m["out"] and m["n"] > self.read.get(m["conv"], 0):
                 c["unread"] += 1
+                mode = self.notify.get(m["conv"], "all")
+                if mode == "all" or (mode == "me" and named and named.search(m["text"])):
+                    c["ping"] += 1
         return out
 
 
@@ -264,7 +271,10 @@ class Companion:
                       key=lambda x: -x.get("heard", 0))
 
     def part_convs(self):
-        return self.store.convs()
+        return self.store.convs(self.device.get("name") or "")
+
+    def part_notify(self):
+        return self.store.notify
 
     def part_contacts(self):
         now, out = time.time(), []
@@ -386,7 +396,7 @@ class Companion:
         await self.read_channels()
         await self.read_contacts(full=True)
         self.set_link("online")
-        self.mark("device", "channels", "contacts", "found", "convs")
+        self.mark("device", "channels", "contacts", "found", "convs", "notify")
         self.need = {"messages", "stats"}
         last = {"stats": time.monotonic(), "all_contacts": time.monotonic(), "messages": time.monotonic(), "clock": time.monotonic()}
         while not self.gone.is_set():
@@ -568,16 +578,31 @@ class Companion:
             for k in list(self.acks)[:100]:
                 self.acks.pop(k)
 
+    def source(self, p):
+        """The key of who made a packet, when it can be known: an advert has it, a channel message has a name."""
+        if p.get("adv_key"):
+            return p["adv_key"]
+        who, sep, _ = (p.get("message") or "").partition(": ")
+        if not sep:
+            return ""
+        if who == self.device.get("name"):
+            return self.device["key"]
+        ks = [k for k, c in self.contacts.items() if c.get("adv_name") == who]
+        return ks[0] if len(ks) == 1 else ""
+
     def on_rx(self, ev):
         """Every packet the node's radio hears (the PACKETS view)."""
         p = ev.payload
         size = p.get("path_hash_size") or 1
         path = p.get("path") or ""
+        if p.get("payload_typename") == "TRACE":
+            path = ""                                   # a trace carries signal levels there, not repeaters
         self.rx_n += 1
         self.rx.append({"n": self.rx_n, "t": round(time.time(), 1), "snr": p.get("snr"), "rssi": p.get("rssi"),
                         "type": p.get("payload_typename", "?"), "route": p.get("route_typename", "?"), "len": p.get("payload_length"),
                         "path": [path[i:i + 2 * size] for i in range(0, len(path), 2 * size)],
-                        "about": p.get("adv_name") or p.get("chan_name") or "", "text": p.get("message") or ""})
+                        "about": p.get("adv_name") or p.get("chan_name") or "", "text": p.get("message") or "",
+                        "h": f'{p.get("pkt_hash") or 0:08x}', "src": self.source(p)})
         del self.rx[:-400]
         if p.get("payload_type") == 4 and p.get("adv_key"):
             k = p["adv_key"]
@@ -645,6 +670,17 @@ class Companion:
             self.store.save_state()
             self.mark("convs")
             self.flush("convs")
+
+    async def cmd_notify(self, a):
+        """{"conv", "mode"}: "all" its messages, only those with this node's name ("me"), or "none"."""
+        conv, mode = str(a.get("conv") or ""), a.get("mode")
+        if mode not in ("all", "me", "none") or not re.fullmatch(r"(ch|dm):#?[0-9a-f]{1,12}", conv):
+            raise Bad("bad request")
+        self.store.notify.pop(conv, None)
+        if mode != "all":
+            self.store.notify[conv] = mode
+        self.store.save_state()
+        self.flush("notify", "convs")
 
     async def cmd_forget(self, a):
         """Delete a conversation's messages from this machine."""
