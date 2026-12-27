@@ -11,18 +11,20 @@
   html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden;
     font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; }
   .console { height: 100%; display: grid; grid-template-rows: 2fr 1fr; }
-  .top { display: flex; flex-direction: column; min-height: 0; }
-  .views { display: flex; gap: 6px; padding: 5px 10px 0; }
+  /* the DASHBOARD | MESH tabs and the MESH page belong to one display, the status board (column --at of --n) */
+  .top { position: relative; display: grid; min-height: 0; --w: calc((100% - 20px - (var(--n, 2) - 1) * 10px) / var(--n, 2));
+    --x: calc(10px + var(--at, 1) * (var(--w) + 10px)); }
+  .views { position: absolute; top: 5px; left: var(--x); display: flex; gap: 6px; }
   .views button { height: 25px; padding: 0 16px; border: 0; border-radius: 6px 6px 0 0; cursor: pointer; background: #16170f; color: var(--silk);
     font: 700 12px "DejaVu Sans Mono", monospace; letter-spacing: 2px; }
   .views button.on { background: var(--frame); color: #ffb000; }
   .views span { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--phos); color: #061006; letter-spacing: 0; }
   .views span.dm { background: #ff4b3a; color: #fff; }
-  .area { flex: 1; min-height: 0; position: relative; display: grid; }
-  /* the MESH tab lies over the displays, which keep running underneath */
-  .mesh { position: absolute; inset: 0 10px; border: 2px solid var(--frame); border-radius: 0 14px 14px 14px; overflow: hidden; background: #0b0c08; z-index: 5; }
+  /* lies over the status board, which keeps running underneath */
+  .mesh { position: absolute; top: 30px; bottom: 0; left: var(--x); width: var(--w); box-sizing: border-box; border: 2px solid var(--frame); border-radius: 0 14px 14px 14px; overflow: hidden; background: #0b0c08; z-index: 5; }
   .mesh[hidden] { display: none; }
-  .upper { display: grid; grid-template-columns: repeat(var(--n, 2), 1fr); gap: 10px; padding: 0 10px; min-height: 0; }
+  .upper { display: grid; grid-template-columns: repeat(var(--n, 2), 1fr); gap: 10px; padding: 5px 10px 0; min-height: 0; }
+  .slot.tabbed { margin-top: 25px; border-top-left-radius: 0; }
   .slot { border: 2px solid var(--frame); border-radius: 14px; position: relative; overflow: hidden;
     background:
       linear-gradient(rgba(63,138,50,.07) 1px, transparent 1px) 0 0 / 40px 40px,
@@ -39,7 +41,7 @@
 <div class="console">
   <div class="top">
     <div class="views"><button id="vDash" class="on">DASHBOARD</button><button id="vMesh">MESH</button></div>
-    <div class="area"><div class="upper" id="upper"></div><div class="mesh" id="mesh" hidden></div></div>
+    <div class="upper" id="upper"></div><div class="mesh" id="mesh" hidden></div>
   </div>
   <iframe src="/radio" title="Radio"></iframe>
 </div>
@@ -48,10 +50,13 @@
 const TITLES = { "/adsb": "ADS-B scope", "/status": "Status board" };
 function show(panels) {
   const upper = document.getElementById("upper");
-  upper.style.setProperty("--n", panels.length);
+  // MESH takes the status board's place; without one on this screen, the last display's
+  const at = panels.includes("/status") ? panels.indexOf("/status") : panels.length - 1;
+  upper.parentNode.style.setProperty("--n", panels.length);
+  upper.parentNode.style.setProperty("--at", at);
   upper.replaceChildren(...panels.map((src, i) => {
     const slot = document.createElement("div");
-    slot.className = "slot"; slot.id = "aux" + (i + 1);
+    slot.className = i === at ? "slot tabbed" : "slot"; slot.id = "aux" + (i + 1);
     const f = document.createElement("iframe");
     f.src = src; f.title = TITLES[src] || src;
     slot.append(f);
