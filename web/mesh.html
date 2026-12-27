@@ -448,22 +448,42 @@ async function over(key, what, name, show, args = {}) {
 const traceHtml = d => d.hops.length ? d.hops.map(h => `${esc(h.name || h.hash)} <span class="ty">SNR ${h.snr}</span>`).join("\n") : "came back with no hops";
 
 /* ---------- map ---------- */
-let coast = null, view = null, drag = null;
+let coast = null, view = null, drag = null, pinch = null;
+const fingers = new Map(), zoomed = k => Math.max(20, Math.min(200000, k));
 function buildMap() {
   main.innerHTML = `<div class="pane" style="flex:1;position:relative;overflow:hidden"><canvas id="map"></canvas><canvas id="live"></canvas><div id="lv" hidden></div><div class="mapbar"><button class="plain" data-act="live" id="lvb">● LIVE</button><button class="plain" data-act="zoom" data-v="1.5">+</button><button class="plain" data-act="zoom" data-v="0.667">−</button><button class="plain" data-act="fit">FIT</button></div></div>`;
   const c = $("map");
-  c.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY, v: { ...view }, moved: false }; c.setPointerCapture(e.pointerId); };
-  c.onpointermove = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 4) drag.moved = true; if (drag.moved) { view.x = drag.v.x - dx / view.k; view.y = drag.v.y + dy / view.k; drawMap(); } };
-  c.onpointerup = e => {
+  // one finger (or the mouse) moves it, two zoom it around the point between them; a pinch is never a tap
+  fingers.clear(); drag = pinch = null;
+  const grip = () => { const r = c.getBoundingClientRect(), [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2 - r.left - r.width / 2, y: (a.y + b.y) / 2 - r.top - r.height / 2, d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) }; };
+  c.onpointerdown = e => {
+    if (!view) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); c.setPointerCapture(e.pointerId);
+    if (fingers.size === 2) { const g = grip(); drag = null; pinch = { d: g.d, k: view.k, x: view.x + g.x / view.k, y: view.y - g.y / view.k }; }
+    else if (fingers.size === 1) drag = { x: e.clientX, y: e.clientY, v: { ...view }, moved: false };
+  };
+  c.onpointermove = e => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && fingers.size > 1) { const g = grip(); view.k = zoomed(pinch.k * g.d / pinch.d); view.x = pinch.x - g.x / view.k; view.y = pinch.y + g.y / view.k; return drawMap(); }
+    if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 4) drag.moved = true; if (drag.moved) { view.x = drag.v.x - dx / view.k; view.y = drag.v.y + dy / view.k; drawMap(); }
+  };
+  const lift = e => {
+    if (!fingers.delete(e.pointerId)) return;
+    if (pinch) {                                 // the finger still down goes on moving the map
+      if (fingers.size < 2) { const [f] = fingers.values(); pinch = null; drag = f ? { x: f.x, y: f.y, v: { ...view }, moved: true } : null; }
+      else { const g = grip(); pinch = { d: g.d, k: view.k, x: view.x + g.x / view.k, y: view.y - g.y / view.k }; }
+      return;
+    }
     if (drag && !drag.moved) { const r = c.getBoundingClientRect(), hit = (c._pts || []).map(p => [Math.hypot(p.x - e.clientX + r.left, p.y - e.clientY + r.top), p.n]).sort((a, b) => a[0] - b[0])[0]; if (hit && hit[0] < 22 && hit[1].hops !== undefined) act.node(hit[1].key); }
     drag = null;
   };
+  c.onpointerup = lift; c.onpointercancel = e => { if (drag) drag.moved = true; lift(e); };
   c.onwheel = e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2); };
   showLive();
   if (!coast) fetch("/adsb/map.json").then(r => r.json()).then(m => { coast = m; drawMap(); }).catch(() => {});
   drawMap();
 }
-function zoom(f) { if (view) { view.k = Math.max(20, Math.min(200000, view.k * f)); drawMap(); } }
+function zoom(f) { if (view) { view.k = zoomed(view.k * f); drawMap(); } }
 function mapNodes() { const d = dev(); return [...S.p.contacts.filter(n => n.lat), ...(d.lat ? [{ name: d.name, lat: d.lat, lon: d.lon, me: true, heard: Date.now() / 1000 }] : [])]; }
 function drawMap() {
   const c = $("map"); if (!c) return;

@@ -52,6 +52,8 @@ the radio's JSON control socket (127.0.0.1:8091), the same one the Stream Deck u
     POST /adsb/receiver  {"on": true|false}: with adsb.json "shared", lend the one dongle to ADS-B
                       (bunker-adsb.service) or give it back (rtl_tcp); refused while the radio uses it
     GET  /power       {"radio": "on"|"off"|"starting"|"stopping", "sdr": "on"|"off"|"missing"}
+    GET  /screen      this machine's screen: {"on": true|false|null (can't tell)}; 404 where it can't be switched
+    POST /screen      {"on": true|false}: switch it, as the deck's SCREEN key does; the radio plays on
     GET  /network     this machine's network (network.py): devices, Wi-Fi on/off, internet, saved Wi-Fi, last job
     GET  /network/wifi   Wi-Fi networks in range (a fresh scan, a few seconds)
     POST /network     {"op": "connect", "ssid", "password", "hidden"} | {"op": "up"|"down", "device"} |
@@ -583,6 +585,56 @@ class Power:
 POWER = Power()
 
 
+class Screen:
+    """This machine's screen on and off, through dashctl; the radio's TFT follows it."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.dark = False           # the TFT was sent off, and something is watching for the screen's return
+
+    @staticmethod
+    def can():
+        return os.access(DASHCTL, os.X_OK)
+
+    @staticmethod
+    def _state(r):
+        words = r.stdout.split() if r else []
+        return True if "screen=on" in words else False if "screen=off" in words else None
+
+    def state(self):
+        return self._state(_run(DASHCTL, "status", timeout=5))
+
+    def set(self, on):
+        with self.lock:
+            now = self._state(_run(DASHCTL, "screen", "on" if on else "off", timeout=10))
+            if now is None:
+                now = self.state()
+            if now is on:
+                self._tft(on)
+            if now is False and not self.dark:
+                self.dark = True
+                threading.Thread(target=self._until_on, daemon=True).start()
+        return now
+
+    def _tft(self, on):
+        try:
+            send_command({"cmd": "display", "on": on})
+        except OSError:
+            pass                    # the radio is off, and its TFT with it
+
+    def _until_on(self):
+        """The deck, a key press or the desktop may wake the screen as well: the TFT comes back with it."""
+        while True:
+            time.sleep(3)
+            with self.lock:
+                if self.state():
+                    self.dark = False
+                    return self._tft(True)
+
+
+SCREEN = Screen()
+
+
 def send_command(cmd):
     with socket.create_connection(CONTROL, timeout=2) as s:
         s.sendall((json.dumps(cmd) + "\n").encode())
@@ -681,6 +733,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/mesh/meshtastic":
             q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
             self._reply(200, json.dumps(status.board().meshtastic(q.get("pick", "")), separators=(",", ":")))
+        elif path == "/screen":
+            if SCREEN.can():
+                self._reply(200, json.dumps({"on": SCREEN.state()}))
+            else:
+                self._reply(404, '{"error":"this machine\'s screen can\'t be switched"}')
         elif path == "/mesh/badge":
             self._reply(200, json.dumps(meshcore_link.LINK.badge()))
         elif path == "/mesh/core":
@@ -762,6 +819,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._reply(409, json.dumps({"ok": False, "error": str(e)}))
             except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
                 return self._reply(400, '{"ok":false,"error":"bad request"}')
+        if self.path == "/screen":
+            if not self._same_site():
+                return self._reply(403, '{"ok":false,"error":"not from another site"}')
+            if not SCREEN.can():
+                return self._reply(404, '{"ok":false,"error":"this machine\'s screen can\'t be switched"}')
+            try:
+                want = self._body().get("on")
+            except (ValueError, json.JSONDecodeError):
+                want = None
+            if not isinstance(want, bool):
+                return self._reply(400, '{"ok":false,"error":"bad request"}')
+            now = SCREEN.set(want)
+            out = {"ok": now is want, "on": now}
+            if now is not want:
+                out["error"] = "the screen did not switch"
+            return self._reply(200 if out["ok"] else 409, json.dumps(out))
         if self.path == "/dmr/settings":
             try:
                 dmr_inbox.set_my_id(self._body().get("my_id"))
