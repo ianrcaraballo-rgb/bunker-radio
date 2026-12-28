@@ -35,7 +35,8 @@ main() {      # read whole before it runs: with curl | bash, a command could oth
 [ "$(id -u)" -ne 0 ] || { echo "Run it from your own account, without sudo (it asks when it needs to)."; exit 1; }
 if [ -f "$UNITS/bunker-radio-web.service" ]; then
     echo "This machine already runs a bunker console (~/bunker-radio); the two can't share it."
-    echo "It has its own updates, in Settings > UPDATES."
+    echo "It has its own updates, in Settings > UPDATES. To change over to this version, see"
+    echo "\"Replacing the older Linux version\" on https://github.com/$REPO"
     exit 1
 fi
 if ! systemctl --user show-environment > /dev/null 2>&1; then

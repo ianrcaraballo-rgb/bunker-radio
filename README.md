@@ -78,6 +78,53 @@ but DMR works. If the firewall is on, the installer prints the command that lets
 - **Linux:** `systemctl --user disable --now bunkerradio; rm -rf ~/BunkerRadio ~/.config/systemd/user/bunkerradio.service ~/.local/share/applications/bunker-radio.desktop`,
   and `sudo rm /etc/udev/rules.d/70-bunker-radio.rules /etc/modprobe.d/bunker-radio.conf`
 
+## Replacing the older Linux version
+
+The first Linux version (the full-screen console in `~/bunker-radio`) can't run beside this one. This one
+has no full-screen console at startup, Stream Deck support, Wi-Fi setup hotspot or local ADS-B receiver:
+if you use those, keep the old one. To change over, paste these in a terminal from your own account, one
+block at a time.
+
+1. Stop the old version and take it out of startup:
+
+   ```bash
+   for u in bunker-radio bunker-radio-web bunker-monitor bunker-deck; do systemctl --user disable --now $u; done
+   rm -rf ~/.config/systemd/user/bunker-{radio,radio-web,monitor,deck}.service{,.d}
+   rm -f ~/.config/autostart/bunker-radio-console.desktop ~/.local/share/applications/bunker-radio-{console,face,close}.desktop
+   systemctl --user daemon-reload
+   ```
+
+2. Remove its system part (asks for your password; one of these services holds on to the dongle):
+
+   ```bash
+   for u in rtl_tcp bunker-adsb; do sudo systemctl disable --now $u; done
+   sudo rm -f /etc/systemd/system/{rtl_tcp,bunker-adsb}.service /etc/sudoers.d/bunker-{radio,adsb} /etc/avahi/services/bunker-radio.service
+   sudo systemctl daemon-reload
+   ```
+
+3. Set its folder aside, as a backup:
+
+   ```bash
+   mv ~/bunker-radio ~/bunker-radio-old
+   ```
+
+4. Restart the computer, then [install the new version](#install-on-linux).
+
+5. If you want your presets, tuning memory and DMR settings back:
+
+   ```bash
+   cp -r ~/bunker-radio-old/presets ~/BunkerRadio/
+   for f in settings.json dmr.json dmr-messages.json; do [ ! -f ~/bunker-radio-old/$f ] || cp ~/bunker-radio-old/$f ~/BunkerRadio/; done
+   systemctl --user restart bunkerradio
+   ```
+
+Two messages are normal: that a unit does not exist (that part was never installed), and a long one that
+unit files have no installation config. MeshCore chats carry over by
+themselves; set your location and the power, weather and calendar sources again in **Settings**. The old
+version also turned on automatic sign-in and turned off the screen lock: change them back in the system's
+settings if you like. Once all is well, delete `~/bunker-radio-old`; don't share it, it holds your DMR keys
+and saved passwords.
+
 ## Privacy
 
 The apps collect no personal data. See [PRIVACY.md](PRIVACY.md).
