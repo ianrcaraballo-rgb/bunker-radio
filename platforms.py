@@ -1,14 +1,15 @@
 """What differs between Linux (the bunker machines: systemd, NetworkManager), macOS and Windows.
 
-On Linux each part runs as its own systemd --user service. On a Mac or a Windows PC there is no
-systemd: radio_web.py is started at login (a launchd agent, or a Startup-folder shortcut) and runs
-the radio and the monitor itself as child processes (Supervisor), restarting them if they die.
+On a bunker machine (Linux, install.sh) each part runs as its own systemd --user service. In an install
+from the public release (a Mac, a Windows PC, or Linux with install-linux.sh) radio_web.py is started at
+login (a launchd agent, a Startup-folder shortcut, one systemd --user service) and runs the radio and
+the monitor itself as child processes (Supervisor), restarting them if they die: SUPERVISED.
 Everything that turns a part on or off goes through service_start / service_stop / service_active,
 so the rest of the program doesn't care which.
 
 The SDR driver (librtlsdr), rtl_tcp and dsd-neo are looked for where each system's installer puts
-them: /usr/local on Linux (deploy/install-dsd-neo.sh, the RTL-SDR build), Homebrew on a Mac, and
-the app's own bin folder (bin/) on a Mac or a PC.
+them: /usr/local on a bunker (deploy/install-dsd-neo.sh, the RTL-SDR build), Homebrew on a Mac, and
+the app's own bin folder (bin/) in an install from the public release.
 """
 
 import contextlib
@@ -25,7 +26,9 @@ IS_WIN = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
 IS_LINUX = not IS_WIN and not IS_MAC
 HERE = Path(__file__).resolve().parent
-BIN = HERE / "bin"              # the Mac/Windows installers put rtl_tcp, the driver and dsd-neo here
+# an install from the public release (release.json), not a bunker with its own units, sudo rules and hotspot
+SUPERVISED = not IS_LINUX or (HERE / "release.json").exists()
+BIN = HERE / "bin"              # the release's installers put rtl_tcp, the driver and dsd-neo here
 PY = sys.executable
 
 if IS_WIN:
@@ -81,13 +84,14 @@ DSD = BIN / "dsd-neo"    # dsd-neo's portable package, unpacked: it brings its o
 
 def librtlsdr():
     """The RTL-SDR driver library to load with ctypes: dsd-neo's own on a Mac (macOS 26, Apple silicon)
-    or a PC, else Homebrew's (brew install librtlsdr) on an older or Intel Mac."""
+    or a PC, or on Linux from the public release; else Homebrew's (brew install librtlsdr) on an older or
+    Intel Mac, and the system's on Linux."""
     if IS_WIN:
         return _first([DSD / "rtlsdr.dll", BIN / "rtlsdr.dll"]) or "rtlsdr.dll"
     if IS_MAC:
         return _first([DSD / "lib" / "librtlsdr.0.dylib", "/opt/homebrew/lib/librtlsdr.dylib",
                        "/usr/local/lib/librtlsdr.dylib"]) or ctypes.util.find_library("rtlsdr") or "librtlsdr.dylib"
-    return _first(["/usr/local/lib/librtlsdr.so.0"]) or ctypes.util.find_library("rtlsdr") or "librtlsdr.so.0"
+    return _first([*sorted((DSD / "usr" / "lib").glob("librtlsdr.so*")), "/usr/local/lib/librtlsdr.so.0"]) or ctypes.util.find_library("rtlsdr") or "librtlsdr.so.0"
 
 
 def rtl_tcp():
@@ -108,7 +112,7 @@ SCRIPTS = {"radio": "radio.py", "monitor": "monitor.py"}
 
 
 class Supervisor:
-    """Mac/Windows: radio_web.py runs the radio and the monitor as child processes."""
+    """SUPERVISED installs: radio_web.py runs the radio and the monitor as child processes."""
 
     def __init__(self):
         self.procs = {}
@@ -183,40 +187,40 @@ def _systemctl(*args, timeout=30):
 
 
 def service_active(name):
-    if IS_LINUX:
+    if not SUPERVISED:
         r = _systemctl("is-active", LINUX_UNITS[name], timeout=5)
         return bool(r) and r.stdout.strip() in ("active", "activating")
     return SUPERVISOR.active(name)
 
 
 def service_start(name):
-    if IS_LINUX:
+    if not SUPERVISED:
         _systemctl("start", LINUX_UNITS[name])
     else:
         SUPERVISOR.start(name)
 
 
 def service_stop(name):
-    if IS_LINUX:
+    if not SUPERVISED:
         _systemctl("stop", LINUX_UNITS[name])
     else:
         SUPERVISOR.stop(name)
 
 
 def service_restart(name):
-    if IS_LINUX:
+    if not SUPERVISED:
         _systemctl("restart", LINUX_UNITS[name])
     else:
         SUPERVISOR.stop(name)
         SUPERVISOR.start(name)
 
 
-# ---------------------------------------------------------------- Bonjour (Mac/Windows; Linux: avahi)
+# ---------------------------------------------------------------- Bonjour (a bunker: avahi)
 
 def announce(port):
-    """Announce the bridge as _bunkerradio._tcp, as deploy/phone-access.sh does with avahi on Linux,
+    """Announce the bridge as _bunkerradio._tcp, as deploy/phone-access.sh does with avahi on a bunker,
     so the iPhone and Android apps find it. Needs the zeroconf package; quietly skipped without it."""
-    if IS_LINUX:
+    if not SUPERVISED:
         return None
     try:
         import socket

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Mac and Windows: what starts at login (a launchd agent on a Mac, a Startup-folder shortcut on
-Windows). It runs radio_web.py, which runs the radio and the monitor, and starts it again if it
+"""Installs from the public release: what starts at login (a launchd agent on a Mac, a Startup-folder
+shortcut on Windows, a systemd --user service on Linux). It runs radio_web.py, which runs the radio and the monitor, and starts it again if it
 stops: after an update (radio_web.py exits on its own to load the new code) or a crash.
-On Linux the systemd units do this instead.
+On a bunker machine its own systemd units do this instead.
 """
 
 import os

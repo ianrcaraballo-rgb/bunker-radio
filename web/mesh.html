@@ -282,7 +282,7 @@ function showConn() { const h = $("cHow"); if (h) for (const e of main.querySele
 function buildGate() {
   const l = S.p.link;
   main.innerHTML = `<div class="cards"><div class="card"><h2>MESHCORE NODE</h2>` + (!S.installed
-    ? `<p>The MeshCore package is not installed on this machine. On a bunker (Linux), run: bash deploy/install-status-venv.sh. On a Mac or a PC it needs Python 3.10 or newer: install it from python.org, then run the Bunker Radio installer again.</p>`
+    ? `<p>The MeshCore package is not installed on this machine. On a bunker (Linux), run: bash deploy/install-status-venv.sh. With the public release it needs Python 3.10 or newer: on a Mac or a PC install it from python.org, then run the Bunker Radio installer again.</p>`
     : S.on ? `<p>${esc(l.phase === "connecting" || !l.error ? "Connecting to the node..." : "Not connected: " + l.error)}</p>${connFields()}<div class="acts"><button data-act="connect">TRY AGAIN</button><button class="plain" data-act="disconnect">TURN OFF</button></div>`
       : `<p>Plug a LoRa node with MeshCore <b>USB companion</b> firmware into this machine, or use a Wi-Fi companion by its address. The bunker then stays connected to it and keeps every message.</p>` +
         `<p>A node talks to one app at a time: while the bunker is using it, a phone or computer can't be connected to it as well.</p>${connFields()}<div class="acts"><button data-act="connect">CONNECT</button></div>`) + `</div></div>`;

@@ -106,8 +106,8 @@ def _ip(device):
 
 
 def status():
-    if not platforms.IS_LINUX:      # a Mac or a PC: the system's own network settings, not NetworkManager
-        return {"managed": "macOS" if platforms.IS_MAC else "Windows"}
+    if platforms.SUPERVISED:        # somebody's own computer: the system's network settings, not ours
+        return {"managed": "macOS" if platforms.IS_MAC else "Windows" if platforms.IS_WIN else "Linux"}
     devices = []
     for dev, typ, state, conn in _rows(_nm("-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device")):
         if typ not in ("wifi", "ethernet"):

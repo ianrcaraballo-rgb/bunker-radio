@@ -66,6 +66,8 @@ the radio's JSON control socket (127.0.0.1:8091), the same one the Stream Deck u
     POST /cmd         {"cmd": ...} as deck.py sends them
     POST /presets     {"op": "save"|"delete"|"move"|"sort"|"group_new"|"group_rename"|
                        "group_delete"|"group_reset", ...}: preset editing (see plan.py)
+                      {"op": "copy", "group", "indexes": [0, 3], "freqs": [..], "to_group"}: whole presets, DMR
+                      keys included; answers {"ok", "copied", "skipped"}
     POST /power       {"on": true|false}: start or stop bunker-radio.service, as the deck's
                       RADIO key does (the dongle's USB power is switched on first if off)
 
@@ -237,7 +239,7 @@ RTL_TCP_SERVICE = "rtl_tcp.service"
 
 
 def _sys_active(unit):
-    if not platforms.IS_LINUX:
+    if platforms.SUPERVISED:
         return False
     r = _run("systemctl", "is-active", unit, timeout=5)
     return bool(r) and r.stdout.strip() in ("active", "activating")
@@ -272,7 +274,7 @@ def adsb_receiver(on):
     """Start readsb on the dongle sdr_roles picks for ADS-B: a second one runs beside the radio
     (the dual-band monitor gives it up first, and takes it back after); this machine's only one is
     lent while the radio is off, and given back to rtl_tcp after."""
-    if not platforms.IS_LINUX:
+    if platforms.SUPERVISED:
         return {"ok": False, "error": "the ADS-B receiver (readsb) runs on Linux bunkers only: use ONLINE"}
     index, shared = sdr_roles.adsb_index()
     if on:
@@ -408,11 +410,17 @@ def send_reload():
 
 
 def preset_op(req):
+    """One edit to the presets; what it answers besides "ok"."""
     op, g = req.get("op"), req.get("group")
     idx = req.get("index")
     idx = None if idx is None else int(idx)
+    out = {}
     if op == "save":
-        plan.save_preset(g, idx, req.get("preset") or {}, req.get("to_group"))
+        copy = req.get("copy_of")
+        plan.save_preset(g, idx, req.get("preset") or {}, req.get("to_group"), None if copy is None else int(copy))
+    elif op == "copy":
+        copied, skipped = plan.copy_presets(g, req.get("indexes"), req.get("to_group"), req.get("freqs"))
+        out = {"copied": copied, "skipped": skipped}
     elif op == "delete":
         plan.delete_preset(g, idx)
     elif op == "move":
@@ -430,6 +438,7 @@ def preset_op(req):
     else:
         raise plan.PresetError("unknown operation")
     send_reload()
+    return out
 
 
 def _run(*args, timeout=20):
@@ -464,7 +473,7 @@ def _commit(ref):
     return {"hash": h, "date": d, "subject": subj}
 
 
-RELEASE_FILE = HERE / "release.json"      # a Mac/Windows install from the public release (update_release.py)
+RELEASE_FILE = HERE / "release.json"      # an install from the public release (update_release.py)
 _release_job = [None]                     # the running update_release.py
 
 
@@ -875,8 +884,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/presets":
             try:
-                preset_op(self._body())
-                return self._reply(200, '{"ok":true}')
+                return self._reply(200, json.dumps({"ok": True, **preset_op(self._body())}))
             except plan.PresetError as e:
                 return self._reply(400, json.dumps({"ok": False, "error": str(e)}))
             except (ValueError, TypeError, json.JSONDecodeError):
@@ -1099,7 +1107,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _restart_watch():
-    """Mac/Windows: update_release.py leaves a flag; let the radio and the monitor go and exit, and
+    """Installs from the release: update_release.py leaves a flag; let the radio and the monitor go and exit, and
     launcher.py starts this again with the new code."""
     flag = platforms.runtime_dir() / "bunker-restart"
     flag.unlink(missing_ok=True)
@@ -1115,16 +1123,16 @@ def _restart_watch():
 
 def main():
     srv = ThreadingHTTPServer((BIND, PORT), Handler)
-    if BIND != "127.0.0.1" and platforms.IS_LINUX:     # only a bridge a phone can reach is worth a setup hotspot
+    if BIND != "127.0.0.1" and not platforms.SUPERVISED:     # only a bridge a phone can reach is worth a setup hotspot
         network.Watcher().start()
-    if not platforms.IS_LINUX:          # a Mac or a PC: this process runs the radio and the monitor itself
+    if platforms.SUPERVISED:            # an install from the release: this process runs the radio and the monitor itself
         platforms.SUPERVISOR.start("radio")
         if monitor_config().get("on"):
             platforms.SUPERVISOR.start("monitor")
         if BIND != "127.0.0.1":
             platforms.announce(PORT)
     srv.daemon_threads = True
-    if not platforms.IS_LINUX:
+    if platforms.SUPERVISED:
         threading.Thread(target=_restart_watch, daemon=True).start()
     meshcore_link.LINK.bot = lambda what, ask: meshbot.answer(what, ask, status.board)
     meshcore_link.LINK.alerts = meshbot.Alerts(meshcore_link.LINK, status.board, meshcore_link.DATA / "meshbot.json", MeshOps)

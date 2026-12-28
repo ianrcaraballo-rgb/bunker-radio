@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Updates a Mac or Windows install from the public release repository, without git.
+"""Updates a Mac, Windows or Linux install from the public release repository, without git.
 
 The install's release.json names the repository and the commit it was installed from. This
 downloads the newest code (GitHub's zip of the main branch), copies it over the install, adds any

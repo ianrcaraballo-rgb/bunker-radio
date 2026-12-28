@@ -865,7 +865,7 @@ function openEditor(group, i, copy) {
   closeMenu(); edAsk = null;
   const p = i === null ? {freq: st.freq || 146520000, mode: st.mode || "NFM", name: st.label && !st.label.startsWith("SCAN ") ? st.label : "", tone: ""}
                        : groups.find(x => x.name === group).presets[i];
-  edWhere = {group, index: copy ? null : i};
+  edWhere = {group, index: copy ? null : i, copy: copy ? i : null};
   $("edTitle").textContent = i === null ? "ADD PRESET" : copy ? "COPY PRESET TO GROUP" : "EDIT PRESET";
   $("edName").value = p.name; $("edFreq").value = (p.freq / 1e6).toFixed(5).replace(/0+$/, "").replace(/\.$/, "");
   $("edTone").value = p.tone || "";
@@ -914,6 +914,7 @@ $("edSave").onclick = async () => {
   if (to === "__new") { to = $("edNewGroup").value.trim(); if (!to) { $("edErr").textContent = "name the new group"; return; } }
   const body = {op: "save", group: edWhere.group, index: edWhere.index, to_group: to,
     preset: {freq: Math.round(mhz * 1e6), mode: edMode, name: $("edName").value, tone: edMode === "DMR" ? "" : $("edTone").value, skip: $("edSkip").checked}};
+  if (edWhere.copy !== null) body.copy_of = edWhere.copy;      // its saved DMR key goes with it
   if (edMode === "DMR") {
     body.preset.dmr = {cc: $("edCc").value, slot: $("edSlot").value, tg: $("edTg").value.trim(), enc: $("edEnc").value, key: $("edKey").value};
     const id = $("edMyId").value.trim();

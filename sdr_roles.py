@@ -156,7 +156,7 @@ def write_adsb_env(index):
 
 
 def _sudo_systemctl(*args):
-    if not platforms.IS_LINUX:      # no readsb service on a Mac or a PC
+    if platforms.SUPERVISED:        # no readsb service there
         return
     try:
         subprocess.run(["sudo", "-n", "/usr/bin/systemctl", *args], timeout=20,

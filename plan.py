@@ -347,15 +347,19 @@ def _own(e, groups, group):
     return e["groups"][group]
 
 
-def save_preset(group, index, preset, to_group=None):
-    """Replace preset `index` of `group` (None: add a new one), optionally moving it to `to_group`."""
+def save_preset(group, index, preset, to_group=None, copy_of=None):
+    """Replace preset `index` of `group` (None: add a new one), optionally moving it to `to_group`. A new one
+    that is an edited copy says which preset of `group` it was (copy_of), whose DMR key it keeps if none is sent."""
     group = check_group(group)
     to_group = check_group(to_group) if to_group else group
     raw = preset
 
     def fn(e, groups):
         src = _own(e, groups, group)
-        old = src[index] if index is not None and 0 <= index < len(src) else None
+        was = index if index is not None else copy_of
+        old = src[was] if was is not None and 0 <= was < len(src) else None
+        if copy_of is not None and not old:
+            raise PresetError("that preset is gone; reopen the list")
         preset = check_preset(raw, old)
         if index is not None:
             if not 0 <= index < len(src):
@@ -366,6 +370,37 @@ def save_preset(group, index, preset, to_group=None):
             del src[index]
         _own(e, groups, to_group).append(preset)
     _edit(fn)
+
+
+def copy_presets(group, indexes, to_group, freqs=None):
+    """Copy presets of `group`, whole (the DMR key too), to the end of `to_group`, which is made if there is
+    none. One already there (same frequency, mode and name) is skipped. freqs: what the sender saw at those
+    indexes; if one no longer matches, nothing is copied. -> (copied, skipped)"""
+    group, to_group = check_group(group), check_group(to_group)
+    if to_group == group:
+        raise PresetError("pick another group to copy to")
+    if not isinstance(indexes, list) or not indexes or any(type(i) is not int for i in indexes):
+        raise PresetError("pick the presets to copy")
+    if freqs is not None and (not isinstance(freqs, list) or len(freqs) != len(indexes)):
+        raise PresetError("one frequency for each preset")
+    done = []
+
+    def fn(e, groups):
+        src = groups.get(group, [])
+        for k, i in enumerate(indexes):
+            if not 0 <= i < len(src) or freqs is not None and src[i].freq != freqs[k]:
+                raise PresetError("that preset is gone; reopen the list")
+        same = lambda p: (p["freq"], p["mode"], p["name"])      # noqa: E731
+        there = {same(_as_dict(p)) for p in groups.get(to_group, [])}
+        for i in dict.fromkeys(indexes):
+            p = _as_dict(src[i])
+            if same(p) not in there:
+                there.add(same(p))
+                done.append(p)
+        if done:                                # a group nothing goes into keeps following its CSV
+            _own(e, groups, to_group).extend(done)
+    _edit(fn)
+    return len(done), len(set(indexes)) - len(done)
 
 
 def delete_preset(group, index):

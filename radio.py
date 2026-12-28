@@ -34,8 +34,9 @@ from plan import (BANDS, DEFAULT_GAIN, DIGITAL, FM_MODES, MODE_BW, MODE_SQUELCH,
                   remove_preset)
 
 SETTINGS_FILE = Path(__file__).with_name("settings.json")
-# ALSA device for aplay; a desktop machine sets BUNKER_AUDIO=default (the desktop's output).
-AUDIO_DEVICE = os.environ.get("BUNKER_AUDIO", "plughw:CARD=Headphones,DEV=0")   # Linux; elsewhere the default output
+# ALSA device for aplay on Linux (elsewhere the default output). A bunker with a desktop sets BUNKER_AUDIO=default,
+# the desktop's output, which is what an install from the public release uses.
+AUDIO_DEVICE = os.environ.get("BUNKER_AUDIO") or ("default" if platforms.SUPERVISED else "plughw:CARD=Headphones,DEV=0")
 RTL_TCP = platforms.rtl_tcp()
 LIBRTLSDR = platforms.librtlsdr()   # the driver rtl_tcp uses
 RTL_TCP_PORT = 1234         # what clients connect to
