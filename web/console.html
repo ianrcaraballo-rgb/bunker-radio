@@ -72,7 +72,9 @@ const mesh = document.getElementById("mesh"), vDash = document.getElementById("v
 function view(m) {
   if (m && !mesh.firstChild) mesh.innerHTML = '<iframe src="/mesh" title="Mesh"></iframe>';
   mesh.hidden = !m; vMesh.classList.toggle("on", m); vDash.classList.toggle("on", !m);
+  try { sessionStorage.setItem("view", m ? "mesh" : ""); } catch (e) {}
 }
+try { if (sessionStorage.getItem("view") === "mesh") view(true); } catch (e) {}      // as it was before a reload
 vDash.onclick = () => view(false); vMesh.onclick = () => view(true);
 async function badge() {
   try {
@@ -97,5 +99,6 @@ addEventListener("message", e => {
 });
 </script>
 <script src="/osk.js"></script>
+<script src="/fresh.js"></script>
 </body>
 </html>

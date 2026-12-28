@@ -25,6 +25,7 @@ the radio's JSON control socket (127.0.0.1:8091), the same one the Stream Deck u
     GET  /status/data sections as JSON; ?power=..&weather=.. picks each section's provider
     GET  /update/check  is a newer version on GitHub? {"dev", "current", "latest", "behind", "changes", "error"}
     POST /update/run    start update.sh (pull, reinstall the user part); GET /update/status follows it
+    GET  /web-version {"version"}: changes when an update changed the pages; open pages then reload (web/fresh.js)
     GET  /mesh/nodes  Meshtastic nodes with a position, for the scope; ?pick=usb|ble|mqtt (the tile's transport)
     GET  /mesh/log    the Meshtastic message log searched: ?q=words&ch=<channel>|direct&limit=200
     GET  /mesh/search the message search page (over the status board)
@@ -75,6 +76,7 @@ Listens on 127.0.0.1:8092 (the kiosk browser runs on the same machine); set
 BUNKER_WEB_BIND=0.0.0.0 to reach it from the LAN.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -145,6 +147,9 @@ WEB = Path(__file__).with_name("web")
 PAGES = {"/": "console.html", "/console": "console.html", "/radio": "radio.html",
          "/adsb": "adsb.html", "/status": "status.html", "/location/page": "location.html",
          "/settings": "settings.html", "/mesh/search": "mesh-search.html", "/mesh": "mesh.html", "/uconsole": "uconsole.html"}
+# the version of the pages, taken as this bridge starts: an update restarts it, and open pages then reload (web/fresh.js)
+WEB_VERSION = hashlib.sha256(b"".join(p.name.encode() + p.read_bytes() for p in sorted(WEB.glob("*"))
+                                      if p.suffix in (".html", ".js"))).hexdigest()[:12]
 # the uConsole remote's launcher, handed out by /uconsole/install (curl ... | bash on the uConsole)
 UCONSOLE = Path(__file__).with_name("deploy") / "uconsole"
 UCONSOLE_FILES = {"bunker-remote.sh": UCONSOLE / "bunker-remote.sh",
@@ -784,6 +789,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._reply(200, (WEB / path[1:]).read_bytes(), "text/javascript; charset=utf-8")
             except OSError:
                 self._reply(404, "missing", "text/plain")
+        elif path == "/fresh.js":
+            try:
+                self._reply(200, (WEB / "fresh.js").read_text(encoding="utf-8").replace("@VERSION@", WEB_VERSION), "text/javascript; charset=utf-8")
+            except OSError:
+                self._reply(404, "missing", "text/plain")
+        elif path == "/web-version":
+            self._reply(200, json.dumps({"version": WEB_VERSION}))
         elif path in ("/network", "/network/wifi"):
             try:
                 out = network.status() if path == "/network" else {"networks": network.scan()}
