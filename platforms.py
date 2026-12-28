@@ -50,6 +50,7 @@ def runtime_dir():
 @contextlib.contextmanager
 def locked(path):
     """An exclusive lock on a lock file, between processes (fcntl.flock / msvcrt.locking)."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)      # a new install has no presets/ yet
     with open(path, "a+") as f:
         if IS_WIN:
             f.seek(0)
